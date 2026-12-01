@@ -1,7 +1,8 @@
-import { describe, expect, it, test, vi } from "vitest";
-import { OPType } from "@/types";
-import { Node, REST } from "@/node";
 import { setImmediate, setTimeout } from "node:timers/promises";
+import { describe, expect, it, test, vi } from "vite-plus/test";
+
+import { Node, REST } from "@/node";
+import { OPType } from "@/types";
 
 import type { BaseMessagePayload, NodeOptions, ReadyPayload, StatsPayload } from "@/types";
 
