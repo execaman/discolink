@@ -1,13 +1,14 @@
-import { WebSocket } from "ws";
-import { REST } from "@/node";
-import { CloseCodes, OPType } from "@/types";
-import { isNumber, isString, noop } from "@/functions";
-import { DefaultNodeOptions, Routes, SnowflakeRegex } from "@/constants";
 import { EventEmitter, once } from "node:events";
 import { clearImmediate, clearTimeout, setImmediate, setTimeout } from "node:timers";
+import { WebSocket } from "ws";
 
-import type { ClientOptions } from "ws";
+import { DefaultNodeOptions, Routes, SnowflakeRegex } from "@/constants";
+import { isNumber, isString, noop } from "@/functions";
+import { REST } from "@/node";
+import { CloseCodes, OPType } from "@/types";
+
 import type { ClientHeaders, MessagePayload, NodeEventMap, NodeOptions, NodeState, StatsPayload } from "@/types";
+import type { ClientOptions } from "ws";
 
 declare const $clientName: string;
 declare const $clientVersion: string;

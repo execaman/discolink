@@ -1,10 +1,11 @@
-import { LoadType } from "@/types";
-import { NodeManager } from "@/node";
-import { VoiceManager } from "@/voice";
-import { isPlugin, isString } from "@/functions";
-import { Playlist, Queue, QueueManager, Track } from "@/queue";
-import { DefaultPlayerOptions, SnowflakeRegex } from "@/constants";
 import { EventEmitter } from "node:events";
+
+import { DefaultPlayerOptions, SnowflakeRegex } from "@/constants";
+import { isPlugin, isString } from "@/functions";
+import { NodeManager } from "@/node";
+import { Playlist, Queue, QueueManager, Track } from "@/queue";
+import { LoadType } from "@/types";
+import { VoiceManager } from "@/voice";
 
 import type {
   ConstrainEventMap,

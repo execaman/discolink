@@ -79,9 +79,8 @@ function convertTsType(checker, type, project, symbolToRefl, depth = 0) {
       const sym = type.aliasSymbol;
       const name = checker.symbolToString(sym);
       const refl = symbolToRefl.get(sym);
-      const ref =
-        refl ?
-          ReferenceType.createResolvedReference(name, refl, project)
+      const ref = refl
+        ? ReferenceType.createResolvedReference(name, refl, project)
         : ReferenceType.createBrokenReference(name, project);
       const typeArgs = type.aliasTypeArguments ?? [];
       if (typeArgs.length) {
@@ -166,9 +165,8 @@ function convertTsType(checker, type, project, symbolToRefl, depth = 0) {
         const refl = sym ? symbolToRefl.get(sym) : undefined;
         const typeArgs = checker.getTypeArguments(type) ?? [];
 
-        const ref =
-          refl ?
-            ReferenceType.createResolvedReference(name, refl, project)
+        const ref = refl
+          ? ReferenceType.createResolvedReference(name, refl, project)
           : ReferenceType.createBrokenReference(name, project);
         if (typeArgs.length) {
           ref.typeArguments = typeArgs.map((a) => convertTsType(checker, a, project, symbolToRefl, depth + 1));
@@ -208,9 +206,11 @@ function jsDocToRawParts(comment) {
       case ts.SyntaxKind.JSDocLinkPlain:
       case ts.SyntaxKind.JSDocLink: {
         const tagName =
-          c.kind === ts.SyntaxKind.JSDocLinkCode ? "@linkcode"
-          : c.kind === ts.SyntaxKind.JSDocLinkPlain ? "@linkplain"
-          : "@link";
+          c.kind === ts.SyntaxKind.JSDocLinkCode
+            ? "@linkcode"
+            : c.kind === ts.SyntaxKind.JSDocLinkPlain
+              ? "@linkplain"
+              : "@link";
 
         const targetName = c.name?.getText?.() ?? c.text ?? "";
         const displayText = c.text || targetName;

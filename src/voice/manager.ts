@@ -1,6 +1,5 @@
-import { VoiceCloseCodes } from "@/types";
-import { isString, noop } from "@/functions";
-import { VoiceRegion, VoiceState } from "@/voice";
+import { clearTimeout, setTimeout } from "node:timers";
+
 import {
   NodeChangeSymbol,
   OnVoiceCloseSymbol,
@@ -11,10 +10,12 @@ import {
   VoiceDestroySymbol,
   VoiceRegionIdRegex,
 } from "@/constants";
-import { clearTimeout, setTimeout } from "node:timers";
+import { isString, noop } from "@/functions";
+import { VoiceCloseCodes } from "@/types";
+import { VoiceRegion, VoiceState } from "@/voice";
 
-import type { Node } from "@/node";
 import type { Player } from "@/main";
+import type { Node } from "@/node";
 import type {
   BotReadyPayload,
   BotVoiceState,

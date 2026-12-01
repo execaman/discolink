@@ -1,5 +1,5 @@
-import { Track } from "@/queue";
 import { formatDuration, isArray, isNumber, isRecord, isString } from "@/functions";
+import { Track } from "@/queue";
 
 import type { APIPlaylist, CommonPluginInfo, JsonObject } from "@/types";
 

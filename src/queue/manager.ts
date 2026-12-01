@@ -1,6 +1,5 @@
-import { Queue, Track } from "@/queue";
-import { isRecord, noop } from "@/functions";
-import { EventType, QueueEndReason, TrackEndReason } from "@/types";
+import { setImmediate } from "node:timers/promises";
+
 import {
   OnEventUpdateSymbol,
   OnPingUpdateSymbol,
@@ -11,7 +10,9 @@ import {
   UpdateSymbol,
   VoiceDestroySymbol,
 } from "@/constants";
-import { setImmediate } from "node:timers/promises";
+import { isRecord, noop } from "@/functions";
+import { Queue, Track } from "@/queue";
+import { EventType, QueueEndReason, TrackEndReason } from "@/types";
 
 import type { Player } from "@/main";
 import type {

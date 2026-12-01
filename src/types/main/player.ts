@@ -1,8 +1,7 @@
-import type { Node } from "@/node";
-import type { Player } from "@/main";
-import type { VoiceState } from "@/voice";
-import type { Playlist, Queue, Track } from "@/queue";
 import type { DefaultPlayerOptions } from "@/constants";
+import type { Player } from "@/main";
+import type { Node } from "@/node";
+import type { Playlist, Queue, Track } from "@/queue";
 import type {
   CommonUserData,
   CreateNodeOptions,
@@ -18,6 +17,7 @@ import type {
   TuplePop,
   VoiceDisconnectDetails,
 } from "@/types";
+import type { VoiceState } from "@/voice";
 
 export interface PlayerEventMap {
   /**
@@ -311,4 +311,8 @@ export interface ErrorSearchResult extends BaseSearchResult {
  * Search result
  */
 export type SearchResult =
-  TrackSearchResult | PlaylistSearchResult | QuerySearchResult | EmptySearchResult | ErrorSearchResult;
+  | TrackSearchResult
+  | PlaylistSearchResult
+  | QuerySearchResult
+  | EmptySearchResult
+  | ErrorSearchResult;

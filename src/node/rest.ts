@@ -1,9 +1,10 @@
-import { HttpStatusCode } from "@/types";
-import { DefaultRestOptions, Routes } from "@/constants";
-import { isArray, isNumber, isRecord, isString } from "@/functions";
-import { URL } from "node:url";
 import { validateHeaderValue } from "node:http";
 import { clearTimeout, setTimeout } from "node:timers";
+import { URL } from "node:url";
+
+import { DefaultRestOptions, Routes } from "@/constants";
+import { isArray, isNumber, isRecord, isString } from "@/functions";
+import { HttpStatusCode } from "@/types";
 
 import type {
   APIPlayer,
@@ -170,9 +171,11 @@ export class REST {
       throw body;
     } catch (err) {
       const message =
-        err.ok === false ? `Request failed with status code ${err.status}`
-        : !optSignal?.aborted && controller.signal.aborted ? `timeout of ${timeoutMs}ms exceeded`
-        : (err.message ?? "An unexpected error occurred");
+        err.ok === false
+          ? `Request failed with status code ${err.status}`
+          : !optSignal?.aborted && controller.signal.aborted
+            ? `timeout of ${timeoutMs}ms exceeded`
+            : (err.message ?? "An unexpected error occurred");
       throw this.#error(err, message, endpoint);
     } finally {
       clearTimeout(timeout);
