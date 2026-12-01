@@ -1,5 +1,5 @@
-import type { VoiceState } from "@/voice";
 import type { CreateQueueOptions, NonNullableProp, WebSocketClosedEventPayload } from "@/types";
+import type { VoiceState } from "@/voice";
 
 /**
  * https://discord.com/developers/docs/topics/opcodes-and-status-codes#voice-voice-close-event-codes

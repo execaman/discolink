@@ -1,4 +1,5 @@
-import { describe, expect, it, test, vi } from "vitest";
+import { describe, expect, it, test, vi } from "vite-plus/test";
+
 import { REST } from "@/node";
 
 import type { RESTOptions, RequestOptions, RestResponse } from "@/types";

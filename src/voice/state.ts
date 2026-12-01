@@ -1,8 +1,8 @@
-import { noop } from "@/functions";
 import { NodeChangeSymbol, QueueDestroySymbol } from "@/constants";
+import { noop } from "@/functions";
 
-import type { Node } from "@/node";
 import type { Player } from "@/main";
+import type { Node } from "@/node";
 import type { APIPlayer, BotVoiceState, PlayerUpdateRequestBody } from "@/types";
 
 /**

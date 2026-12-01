@@ -1,6 +1,6 @@
 import type { Player } from "@/main";
-import type { VoiceState } from "@/voice";
 import type { APIPlayer, CommonPluginFilters, FilterNames, FilterValue, Filters, JsonObject } from "@/types";
+import type { VoiceState } from "@/voice";
 
 /**
  * Utility class for managing filters

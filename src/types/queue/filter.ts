@@ -11,7 +11,8 @@ export type FilterNames<PluginFilters extends JsonObject = CommonPluginFilters> 
 export type FilterValue<
   Name extends FilterNames<PluginFilters>,
   PluginFilters extends JsonObject = CommonPluginFilters,
-> =
-  Name extends keyof Filters ? Required<Filters>[Name]
-  : Name extends keyof PluginFilters ? Required<PluginFilters>[Name]
-  : never;
+> = Name extends keyof Filters
+  ? Required<Filters>[Name]
+  : Name extends keyof PluginFilters
+    ? Required<PluginFilters>[Name]
+    : never;

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
+
 import * as val from "@/functions/validation";
 
 import type { RESTError } from "@/types";

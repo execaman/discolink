@@ -1,1 +1,1 @@
-npx commitlint --extends @commitlint/config-conventional --edit
+pnpm exec commitlint --extends @commitlint/config-conventional --edit

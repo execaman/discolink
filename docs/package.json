@@ -8,15 +8,13 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build && typedoc",
-    "preview": "astro preview",
-    "deps": "ncu",
-    "deps:update": "ncu -u -t semver && npm install"
+    "preview": "astro preview"
   },
   "devDependencies": {
     "@astrojs/starlight": "^0.41.11",
     "@expressive-code/plugin-line-numbers": "^0.44.2",
     "astro": "^7.4.13",
-    "npm-check-updates": "^22.2.9",
+    "astro-expressive-code": "^0.44.4",
     "sharp": "^0.35.4",
     "typedoc": "^0.28.20",
     "typedoc-material-theme": "^1.4.1",

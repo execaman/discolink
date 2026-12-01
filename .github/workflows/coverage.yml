@@ -14,42 +14,26 @@ permissions:
   contents: read
 
 jobs:
-  lint:
+  report:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          cache: npm
-          node-version: lts/*
-
-      - name: Install dependencies
-        run: npm ci
+          node-version: lts
+          cache: true
+          run-install: |
+            - cwd: .
+              args: ['--frozen-lockfile']
 
       - name: Run lint
-        run: npm run lint
-
-  report:
-    needs: lint
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
-        with:
-          cache: npm
-          node-version: lts/*
-
-      - name: Install dependencies
-        run: npm ci
+        run: vp run lint
 
       - name: Run tests
-        run: npm run test
+        run: vp run test
 
       - name: Upload results to Codecov
         uses: codecov/codecov-action@v7.1.1
