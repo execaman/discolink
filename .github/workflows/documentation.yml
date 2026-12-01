@@ -26,24 +26,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
-      - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          cache: npm
-          node-version: lts/*
+          node-version: lts
+          cache: true
+          run-install: |
+            - cwd: .
+              args: ['--frozen-lockfile']
 
       - name: Check cache
         uses: actions/cache@v6.1.0
         with:
           path: ./docs/.astro
-          key: astro-cache-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: astro-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: astro-cache-${{ runner.os }}-
 
-      - name: Install dependencies
-        run: npm ci
-
       - name: Build documentation
-        run: npm run docs:build
+        run: vp run docs:build
 
       - name: Setup Pages
         uses: actions/configure-pages@v6.0.0
