@@ -14,23 +14,23 @@ These are only meant for bug reports and feature requests, blank issues have bee
 ### General workflow
 
 1. Clone this repository
-2. Install dependencies via lockfile (i.e. `npm ci`)
+2. Install dependencies via lockfile (i.e. `pnpm install --frozen-lockfile`)
 3. Create a [branch](https://git-scm.com/book/en/v2/Git-Branching-Basic-Branching-and-Merging) named in `{type}/{short-name}` format
 4. Make your changes; for code, keep value and type imports separate
 5. Follow the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summary) specification for commit messages
 
 ### Testing changes
 
-You can run `npm run test` at will locally, upon making a PR changes are tested automatically through CI and reported for failures.
+You can run `pnpm run test` at will locally, upon making a PR changes are tested automatically through CI and reported for failures.
 
 ### Managing dependencies
 
-The following scripts are also available in the documentation workspace:
+Run these from the workspace root:
 
 ```sh
-# view latest versions
-npm run deps
+# view outdated packages
+pnpm run deps
 
-# update those in range by semver
-npm run deps:update
+# update packages within range
+pnpm run deps:update
 ```
