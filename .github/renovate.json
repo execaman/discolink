@@ -3,7 +3,6 @@
   "extends": [
     "config:recommended",
     "schedule:weekly",
-    ":approveMajorUpdates",
     "group:allNonMajor",
     "group:vitePlus",
     "group:githubArtifactActions"
