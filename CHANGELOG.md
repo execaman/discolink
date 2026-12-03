@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.2.1](https://github.com/execaman/discolink/compare/v6.2.0...v6.2.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **regex:** update to match stage channel endpoints ([#162](https://github.com/execaman/discolink/issues/162)) ([b4a4d72](https://github.com/execaman/discolink/commit/b4a4d72ba505b5ba4a7a57bd08f530a9fa22e49d))
+
 ## [6.2.0](https://github.com/execaman/discolink/compare/v6.1.1...v6.2.0) (2026-11-21)
 
 
