@@ -12,6 +12,10 @@ updates:
         update-types:
           - version-update:semver-major
         versions: ["<1.0.0"]
+      - dependency-name: "vite"
+      - dependency-name: "vite-plus"
+      - dependency-name: "vitest"
+      - dependency-name: "@vitest/coverage-v8"
     groups:
       npm:
         patterns: ["*"]
