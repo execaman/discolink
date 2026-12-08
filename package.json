@@ -69,6 +69,7 @@
     "@vitest/coverage-v8": "catalog:",
     "husky": "^9.1.7",
     "typescript": "^6.0.3",
+    "vite": "catalog:",
     "vitest": "catalog:",
     "vite-plus": "catalog:"
   }
