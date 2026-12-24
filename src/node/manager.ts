@@ -1,4 +1,4 @@
-import { OnEventUpdateSymbol, OnStateUpdateSymbol } from "@/constants";
+import { OnEventUpdateSymbol, OnStateUpdateSymbol } from "@/constants/symbols";
 import { noop } from "@/functions";
 import { Node } from "@/node";
 import { OPType } from "@/types";
