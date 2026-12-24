@@ -1,15 +1,14 @@
 import { clearTimeout, setTimeout } from "node:timers";
 
+import { SnowflakeRegex, VoiceRegionIdRegex } from "@/constants";
 import {
   NodeChangeSymbol,
   OnVoiceCloseSymbol,
   QueueCreateSymbol,
   QueueDestroySymbol,
-  SnowflakeRegex,
   UpdateSymbol,
   VoiceDestroySymbol,
-  VoiceRegionIdRegex,
-} from "@/constants";
+} from "@/constants/symbols";
 import { isString, noop } from "@/functions";
 import { VoiceCloseCodes } from "@/types";
 import { VoiceRegion, VoiceState } from "@/voice";

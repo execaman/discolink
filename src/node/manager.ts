@@ -1,4 +1,4 @@
-import { OnEventUpdateSymbol, OnStateUpdateSymbol } from "@/constants";
+import { OnEventUpdateSymbol, OnStateUpdateSymbol } from "@/constants/symbols";
 import { noop } from "@/functions";
 import { Node } from "@/node";
 import { OPType } from "@/types";
@@ -267,7 +267,7 @@ export class NodeManager implements Partial<Map<string, Node>> {
     const node = this.#nodes.get(name);
     if (!node) return;
     if (!resumed && this.player.options.autoSync) this.player.queues.sync(name, "remote");
-    if (!this.info.has(name)) this.fetchInfo(name).catch(noop);
+    if (!this.info.has(name) && this.player.options.autoFetchInfo) this.fetchInfo(name).catch(noop);
     this.player.emit("nodeReady", node, resumed, sessionId);
   };
 

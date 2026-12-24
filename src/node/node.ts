@@ -1,4 +1,4 @@
-import { EventEmitter, once } from "node:events";
+import { EventEmitter } from "node:events";
 import { clearImmediate, clearTimeout, setImmediate, setTimeout } from "node:timers";
 import { WebSocket } from "ws";
 
@@ -161,7 +161,7 @@ export class Node extends EventEmitter<NodeEventMap> {
   }
 
   get disconnected() {
-    return this.#socket === null && !this.reconnecting;
+    return this.state === "disconnected";
   }
 
   get reconnectLimit() {
@@ -228,54 +228,47 @@ export class Node extends EventEmitter<NodeEventMap> {
       this.#reconnectAttempts++;
       if (!this.#reconnectCycle) this.#stopReconnecting(false, true);
     }
-    this.#socket = new WebSocket(this.#socketUrl, this.#socketConfig);
-    this.#socket.once("open", () => {
+    const socket = new WebSocket(this.#socketUrl, this.#socketConfig);
+    const resolver = Promise.withResolvers<boolean>();
+    const openListener = () => {
       this.emit("connect", this.#reconnectAttempts, this.name);
-    });
-    this.#socket.on("message", (data) => {
+      resolver.resolve(true);
+    };
+    const closeListener = () => resolver.resolve(false);
+    this.#socket = socket;
+    this.#connectPromise = resolver.promise;
+    socket.on("open", openListener);
+    socket.on("message", (data) => {
       this.#onMessage(data.toString("utf8"));
     });
-    this.#socket.on("error", (err) => {
+    socket.on("error", (err) => {
       this.emit("error", this.#error(err), this.name);
     });
-    this.#socket.on("close", (code, reason) => {
+    socket.on("close", (code, reason) => {
       this.#onClose(code, reason.toString("utf8"));
     });
-    this.#socket.on("pong", () => {
+    socket.on("close", closeListener);
+    socket.on("pong", () => {
       if (this.#lastPingTime === -1) return;
       this.#ping = Math.round(performance.now() - this.#lastPingTime);
     });
-    const resolver = Promise.withResolvers<boolean>();
-    this.#connectPromise = resolver.promise;
-    const controller = new AbortController();
-    try {
-      await Promise.race([
-        once(this.#socket, "open", { signal: controller.signal }),
-        once(this.#socket, "close", { signal: controller.signal }),
-      ]);
-    } catch {
-      this.#cleanup();
-    } finally {
-      controller.abort();
-      this.#connectPromise = null;
-      resolver.resolve(this.connected);
-      return resolver.promise;
-    }
+    const connected = await resolver.promise;
+    socket.removeListener("open", openListener);
+    socket.removeListener("close", closeListener);
+    this.#connectPromise = null;
+    return connected;
   }
 
   async disconnect(code: number = CloseCodes.Normal, reason = "disconnected") {
     if (this.#disconnectPromise !== null) return this.#disconnectPromise;
     this.#stopReconnecting();
     if (this.#socket === null) return;
-    if (this.connecting) {
-      this.#manualDisconnect = true;
-      this.#socket.terminate();
-      return;
-    }
-    if (!this.connected) return;
+    const connected = this.connected;
+    if (!connected && !this.connecting) return;
+    this.#disconnectPromise = new Promise((res) => this.#socket?.once("close", () => res()));
     this.#manualDisconnect = true;
-    this.#disconnectPromise = once(this.#socket, "close").then(noop, noop);
-    this.#socket.close(code, reason);
+    if (connected) this.#socket.close(code, reason);
+    else this.#socket.terminate();
     await this.#disconnectPromise;
     this.#disconnectPromise = null;
   }
