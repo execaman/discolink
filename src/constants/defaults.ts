@@ -31,6 +31,7 @@ export const DefaultNodeOptions = Object.seal({
 export const DefaultPlayerOptions = Object.seal({
   autoInit: true,
   autoSync: true,
+  autoFetchInfo: true,
   queryPrefix: "ytsearch",
   nodePenalty: 0.7,
   voicePenalty: 0,
