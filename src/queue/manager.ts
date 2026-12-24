@@ -9,7 +9,7 @@ import {
   QueueDestroySymbol,
   UpdateSymbol,
   VoiceDestroySymbol,
-} from "@/constants";
+} from "@/constants/symbols";
 import { isRecord, noop } from "@/functions";
 import { Queue, Track } from "@/queue";
 import { EventType, QueueEndReason, TrackEndReason } from "@/types";

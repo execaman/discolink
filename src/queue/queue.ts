@@ -1,4 +1,4 @@
-import { QueueDestroySymbol } from "@/constants";
+import { QueueDestroySymbol } from "@/constants/symbols";
 import { formatDuration, isArray, isNumber } from "@/functions";
 import { FilterManager, Playlist, Track } from "@/queue";
 import { VoiceState } from "@/voice";
