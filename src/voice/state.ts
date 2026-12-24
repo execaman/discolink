@@ -71,10 +71,31 @@ export class VoiceState {
   }
 
   /**
+   * Token for the voice server
+   */
+  get token() {
+    return this.#state.token;
+  }
+
+  /**
+   * Endpoint of the voice server
+   */
+  get endpoint() {
+    return this.#state.endpoint;
+  }
+
+  /**
    * Id of the voice region
    */
   get regionId() {
     return this.#state.region_id;
+  }
+
+  /**
+   * Id of the voice session
+   */
+  get sessionId() {
+    return this.#state.session_id;
   }
 
   /**
