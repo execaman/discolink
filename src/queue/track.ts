@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { formatDuration, isNumber, isRecord, isString } from "@/functions";
 
 import type { APITrack, CommonPluginInfo, CommonUserData, JsonObject } from "@/types";
@@ -10,6 +12,11 @@ export class Track<UserData extends JsonObject = CommonUserData, PluginInfo exte
    * Id of the track
    */
   id: string;
+
+  /**
+   * Locally generated {@linkcode randomUUID}
+   */
+  uid: string = randomUUID();
 
   /**
    * Title of the track
