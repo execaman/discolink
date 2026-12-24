@@ -1,4 +1,4 @@
-import { NodeChangeSymbol, QueueDestroySymbol } from "@/constants";
+import { NodeChangeSymbol, QueueDestroySymbol } from "@/constants/symbols";
 import { noop } from "@/functions";
 
 import type { Player } from "@/main";

@@ -165,6 +165,13 @@ export interface PlayerOptions<Plugins extends PlayerPlugin[] = PlayerPlugin[]> 
   autoSync?: boolean;
 
   /**
+   * Whether to fetch lavalink info when a node becomes ready.
+   * @remarks Required for `player.nodes.supports` to work, or manually call `player.nodes.fetchInfo` to fetch and cache.
+   * @default true
+   */
+  autoFetchInfo?: boolean;
+
+  /**
    * The prefix to use for search queries (not URLs) by default.
    * @default "ytsearch"
    */
