@@ -1,4 +1,4 @@
-import { OnPingUpdateSymbol } from "@/constants";
+import { OnPingUpdateSymbol } from "@/constants/symbols";
 
 import type { Player } from "@/main";
 import type { PlayerState, VoiceNodePingStats } from "@/types";
