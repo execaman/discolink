@@ -87,7 +87,7 @@ export class Player<
     return this.#clientId;
   }
 
-  async init(clientId: string, nodes = this.options.nodes!) {
+  async init(clientId: string, nodes = this.options.nodes) {
     if (!isString(clientId, SnowflakeRegex)) throw new Error("Client Id is not a valid Discord Id");
     if (this.#initPromise !== null) return this.#initPromise;
     if (this.#initialized) return;
@@ -98,7 +98,7 @@ export class Player<
     this.#clientId = clientId;
     try {
       nodes?.forEach((node) => this.nodes.create(node));
-      for (const name in this.plugins) (this.plugins as { [x: string]: PlayerPlugin })[name]!.init(this);
+      for (const plugin of Object.values<PlayerPlugin>(this.plugins)) plugin.init(this);
       await this.nodes.connect();
       this.#initialized = true;
       (this as Player).emit("init");
@@ -181,18 +181,20 @@ export class Player<
    * @param options Options for customization
    */
   async play(source: string | Parameters<Queue["add"]>[0], options: PlayOptions<Context>) {
-    let queue = this.queues.get(options.guildId);
+    const _options = { ...options };
+    let queue = this.queues.get(_options.guildId);
     if (typeof source === "string") {
       let result: SearchResult;
-      if (!queue) result = await this.search(source, options);
-      else result = await queue.search(source, options.prefix);
+      if (!queue) result = await this.search(source, _options);
+      else result = await queue.search(source, _options.prefix);
       if (result.type === "empty") throw new Error(`No results found for '${source}'`);
       if (result.type === "error") throw new Error(result.data.message ?? result.data.cause, { cause: result.data });
       source = result.type === "query" ? result.data[0]! : result.data;
+      _options.node ??= result.node;
     }
-    queue ??= await this.queues.create(options);
-    if (options.context !== undefined) Object.assign(queue.context, options.context);
-    queue.add(source, options.userData);
+    queue ??= await this.queues.create(_options);
+    if (_options.context !== undefined) Object.assign(queue.context, _options.context);
+    queue.add(source, _options.userData);
     if (queue.stopped) await queue.resume();
     return queue;
   }
