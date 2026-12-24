@@ -266,15 +266,13 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
       return;
     }
     if (target !== "remote") throw new Error("Target must be 'local' or 'remote'");
-    const voice = this.player.voices.cache.get(this.guildId);
-    if (!voice) return;
     const player = this.#player;
     const request: PlayerUpdateRequestBody = {
       voice: {
-        channelId: voice.channel_id,
-        endpoint: voice.endpoint,
-        sessionId: voice.session_id,
-        token: voice.token,
+        channelId: this.voice.channelId,
+        endpoint: this.voice.endpoint,
+        sessionId: this.voice.sessionId,
+        token: this.voice.token,
       },
       filters: player.filters,
       paused: player.paused,
