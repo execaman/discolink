@@ -15,18 +15,36 @@ import { Queue, Track } from "@/queue";
 import { EventType, QueueEndReason, TrackEndReason } from "@/types";
 
 import type { Player } from "@/main";
+import type { Node } from "@/node";
 import type {
   APIPlayer,
   APITrack,
   CreateQueueOptions,
   EventPayload,
+  OperationStatus,
   PlayerUpdatePayload,
   QueueContext,
+  RelocateReport,
+  RelocateSkipReason,
+  SyncReport,
+  SyncTarget,
   TrackEndEventPayload,
   TrackExceptionEventPayload,
   TrackStartEventPayload,
   TrackStuckEventPayload,
 } from "@/types";
+
+interface RelocateEntry {
+  load: number;
+  value: Queue;
+}
+
+interface RelocateTarget {
+  name: string;
+  score: number;
+  load: number;
+  limit: number;
+}
 
 /**
  * Utility class for managing queues
@@ -40,8 +58,8 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
   #creates = new Map<string, Promise<Queue<Context>>>();
   #destroys = new Map<string, Promise<void>>();
 
-  #syncs = new Map<string, Promise<void>>();
-  #relocates = new Map<string, Promise<void>>();
+  #syncs = new Map<string, Promise<SyncReport>>();
+  #relocates = new Map<string, Promise<RelocateReport>>();
 
   readonly player: Player;
 
@@ -146,115 +164,170 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
   }
 
   /**
-   * Sync queues and their lavalink players by node
+   * Sync queues by node
    * @param node Name of the node
    * @param target `local` for queue, `remote` for node (`local` by default)
+   * @returns Summary of synced and failed guilds
    */
-  async sync(node: string, target: Parameters<Queue["sync"]>[0] = "local") {
+  async sync(node: string, target: SyncTarget = "local"): Promise<SyncReport> {
     const _node = this.player.nodes.get(node);
-
     if (!_node) throw new Error(`Node '${node}' not found`);
     if (!_node.ready) throw new Error(`Node '${node}' not ready`);
+
+    if (target !== "local" && target !== "remote") throw new Error("Target must be 'local' or 'remote'");
 
     const key = `${node}:${target}`;
     if (this.#syncs.has(key)) return this.#syncs.get(key)!;
 
-    const resolver = Promise.withResolvers<void>();
-    this.#syncs.set(key, resolver.promise);
+    const promise = this.#sync(_node, target);
+    this.#syncs.set(key, promise);
     try {
-      switch (target) {
-        case "local": {
-          const players = await _node.rest.fetchPlayers();
-          for (const player of players) this[UpdateSymbol](player.guildId, player);
-          break;
-        }
-        case "remote": {
-          const queues = this.#queues.values().filter((q) => q.node.name === node);
-          for (const queue of queues) await queue.sync("remote").then(setImmediate, noop);
-          break;
-        }
-        default:
-          throw new Error("Target must be 'local' or 'remote'");
-      }
-      resolver.resolve();
-    } catch (err) {
-      resolver.reject(err);
+      return await promise;
     } finally {
       this.#syncs.delete(key);
-      return resolver.promise;
     }
   }
 
   /**
    * Relocate queues by node
    * @param node Name of the node
+   * @returns Summary of relocated, skipped, and failed queues
    */
-  async relocate(node: string) {
+  async relocate(node: string): Promise<RelocateReport> {
+    if (!this.player.nodes.has(node)) throw new Error(`Node '${node}' not found`);
     if (this.#relocates.has(node)) return this.#relocates.get(node)!;
 
-    const nodes = [] as {
-      name: string;
-      load: number;
-      score: number;
-      target: number;
-    }[];
+    const promise = this.#relocate(node);
+    this.#relocates.set(node, promise);
+    try {
+      return await promise;
+    } finally {
+      this.#relocates.delete(node);
+    }
+  }
 
+  #error(err: any) {
+    return err instanceof Error ? err : new Error(`${err?.message ?? err}`);
+  }
+
+  #status(done: number, failed: number): OperationStatus {
+    if (done === 0 && failed === 0) return "noop";
+    if (failed === 0) return "complete";
+    return done === 0 ? "failed" : "partial";
+  }
+
+  async #sync(node: Node, target: SyncTarget) {
+    const report = target === "local" ? await this.#syncLocal(node) : await this.#syncRemote(node.name);
+    this.player.emit("queueSync", report);
+    return report;
+  }
+
+  async #syncLocal(node: Node) {
+    const report: SyncReport = { node: node.name, target: "local", status: "noop", synced: [], failed: [] };
+    try {
+      for (const player of await node.rest.fetchPlayers()) {
+        this[UpdateSymbol](player.guildId, player);
+        if (this.#cache.has(player.guildId)) report.synced.push(player.guildId);
+      }
+      report.status = this.#status(report.synced.length, 0);
+    } catch (err) {
+      report.status = "failed";
+      report.error = this.#error(err);
+    }
+    return report;
+  }
+
+  async #syncRemote(node: string) {
+    const report: SyncReport = { node, target: "remote", status: "noop", synced: [], failed: [] };
+    for (const queue of this.#queues.values().filter((q) => q.node.name === node)) {
+      try {
+        await queue.sync("remote");
+        report.synced.push(queue.guildId);
+      } catch (err) {
+        report.failed.push({ guildId: queue.guildId, error: this.#error(err) });
+      }
+      await setImmediate();
+    }
+    report.status = this.#status(report.synced.length, report.failed.length);
+    return report;
+  }
+
+  #skipReason(queue: Queue, targets: number): RelocateSkipReason | null {
+    if (targets === 0) return "noTargets";
+    if (queue.unusable) return "unusable";
+    if (queue.voice.reconnecting) return "reconnecting";
+    if (queue.voice.changingNode) return "changingNode";
+    return null;
+  }
+
+  #selectTarget(targets: RelocateTarget[]) {
+    let curr = targets[0]!;
+    for (const target of targets) {
+      if (target.limit - target.load > curr.limit - curr.load) curr = target;
+    }
+    return curr;
+  }
+
+  #relocateTargets(node: string) {
+    const targets: RelocateTarget[] = [];
     let totalScore = 0;
-
     for (const [name, stats] of this.player.nodes.metrics) {
       if (name === node || !this.player.nodes.state(name, "ready")) continue;
       const score = stats.memory * 0.6 + stats.workload * 0.4;
       totalScore += score;
-      nodes.push({ name, score, load: 0, target: 0 });
+      targets.push({ name, score, load: 0, limit: 0 });
     }
+    if (targets.length === 0) return targets;
+    if (totalScore === 0) {
+      const score = 1 / targets.length;
+      for (const target of targets) target.score = score;
+    } else {
+      for (const target of targets) target.score /= totalScore;
+    }
+    return targets;
+  }
 
-    if (nodes.length === 0) return;
+  async #relocate(node: string) {
+    const report: RelocateReport = { from: node, status: "noop", relocated: [], skipped: [], failed: [] };
+    const targets = this.#relocateTargets(node);
 
     let totalLoad = 0;
+    const entries = this.#queues
+      .values()
+      .reduce<RelocateEntry[]>((t, q) => {
+        if (q.node.name !== node) return t;
+        const reason = this.#skipReason(q, targets.length);
+        if (reason !== null) report.skipped.push({ guildId: q.guildId, reason });
+        else {
+          const load = this.#cache.get(q.guildId)?.track == null ? 1 : 2;
+          totalLoad += load;
+          t.push({ load, value: q });
+        }
+        return t;
+      }, [])
+      .sort((a, b) => b.load - a.load);
+    for (const target of targets) target.limit = target.score * totalLoad;
 
-    const isEligible = (q: Queue) =>
-      q.node.name === node && !q.unusable && !q.voice.reconnecting && !q.voice.changingNode;
-
-    const queues = this.#queues.values().reduce<{ load: number; value: Queue }[]>((t, q) => {
-      if (!isEligible(q)) return t;
-      const load = this.#cache.get(q.guildId)?.track == null ? 1 : 2;
-      totalLoad += load;
-      t.push({ load, value: q });
-      return t;
-    }, []);
-
-    if (queues.length === 0) return;
-
-    const resolver = Promise.withResolvers<void>();
-    this.#relocates.set(node, resolver.promise);
-
-    queues.sort((a, b) => a.load - b.load);
-
-    for (const n of nodes) {
-      n.score /= totalScore;
-      n.target = n.score * totalLoad;
-    }
-
-    do {
-      const q = queues.pop()!;
-      if (!isEligible(q.value)) continue;
-      let curr = nodes[0]!;
-      for (const n of nodes) {
-        const cap = n.target - n.load;
-        const currCap = curr.target - curr.load;
-        if (cap > currCap) curr = n;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const reason = this.#skipReason(entry.value, targets.length);
+      if (reason !== null) {
+        report.skipped.push({ guildId: entry.value.guildId, reason });
+        continue;
       }
-      curr.load += q.load;
+      const target = this.#selectTarget(targets);
       try {
-        await q.value.voice.changeNode(curr.name);
-      } catch {}
+        await entry.value.voice.changeNode(target.name);
+        report.relocated.push({ guildId: entry.value.guildId, to: target.name });
+        target.load += entry.load;
+      } catch (err) {
+        report.failed.push({ guildId: entry.value.guildId, to: target.name, error: this.#error(err) });
+      }
       await setImmediate();
-    } while (queues.length !== 0);
-
-    this.#relocates.delete(node);
-
-    resolver.resolve();
-    return resolver.promise;
+    }
+    report.status = this.#status(report.relocated.length, report.failed.length);
+    this.player.emit("queueRelocate", report);
+    return report;
   }
 
   #getLocalTrack(queue: Queue, track: APITrack, replaced = false) {
