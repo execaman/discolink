@@ -1,5 +1,23 @@
 # Changelog
 
+## [6.3.0](https://github.com/execaman/discolink/compare/v6.2.1...v6.3.0) (2026-12-25)
+
+
+### Features
+
+* **PlayerOptions:** add optional 'autoFetchInfo' boolean ([#170](https://github.com/execaman/discolink/issues/170)) ([787db0c](https://github.com/execaman/discolink/commit/787db0ceb427ef94473c76f96c190564154860a8))
+* **QueueManager:** emit and return sync/relocate op reports ([#176](https://github.com/execaman/discolink/issues/176)) ([603a4cd](https://github.com/execaman/discolink/commit/603a4cdac735b76edcc339966893e4da56bcf967))
+* **Track:** add 'uid' prop ([#174](https://github.com/execaman/discolink/issues/174)) ([20b72cc](https://github.com/execaman/discolink/commit/20b72cc3cea0b674836d136dbec62eb1653c135a))
+* **VoiceState:** add token, endpoint, and sessionId props ([#175](https://github.com/execaman/discolink/issues/175)) ([5f92eec](https://github.com/execaman/discolink/commit/5f92eec7367cd93cbe1d3c812a7954fdef17a111))
+
+
+### Bug Fixes
+
+* **exports:** do not export symbols ([#169](https://github.com/execaman/discolink/issues/169)) ([caeeb59](https://github.com/execaman/discolink/commit/caeeb59e2e8352d6e79392bd58e096d82db59017))
+* **Node:** harden state transition ([#172](https://github.com/execaman/discolink/issues/172)) ([3ae5249](https://github.com/execaman/discolink/commit/3ae52498b6d6edc1cdf5a4e468d56f7942ae4370))
+* **Player:** use the same node for queue create as search ([#173](https://github.com/execaman/discolink/issues/173)) ([668ceb9](https://github.com/execaman/discolink/commit/668ceb9f4c3a48dc2e9c62f0b5df192a4cfeb3e3))
+* **Queue:** throw if instance is unusable in sync() ([603a4cd](https://github.com/execaman/discolink/commit/603a4cdac735b76edcc339966893e4da56bcf967))
+
 ## [6.2.1](https://github.com/execaman/discolink/compare/v6.2.0...v6.2.1) (2026-12-03)
 
 
