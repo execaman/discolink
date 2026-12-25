@@ -12,6 +12,7 @@ import type {
   PlayerUpdateRequestBody,
   QueueContext,
   RepeatMode,
+  SyncTarget,
 } from "@/types";
 
 /**
@@ -256,10 +257,11 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
   }
 
   /**
-   * Sync lavalink player
+   * Sync player state between local cache and lavalink
    * @param target `local` for queue, `remote` for node (`local` by default)
    */
-  async sync(target: "local" | "remote" = "local") {
+  async sync(target: SyncTarget = "local") {
+    if (this.unusable) throw new Error("Queue is (or being) destroyed");
     if (target === "local") {
       const player = await this.rest.fetchPlayer(this.guildId);
       Object.assign(this.#player, player);

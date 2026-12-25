@@ -12,7 +12,9 @@ import type {
   PlayerState,
   QueueContext,
   QueueEndReason,
+  RelocateReport,
   RequiredProp,
+  SyncReport,
   TrackEndReason,
   TuplePop,
   VoiceDisconnectDetails,
@@ -100,6 +102,16 @@ export interface PlayerEventMap {
    * Fired when a queue is destroyed.
    */
   queueDestroy: [queue: Queue, reason: string];
+
+  /**
+   * Fired when a sync operation ends.
+   */
+  queueSync: [report: SyncReport];
+
+  /**
+   * Fired when a relocate operation ends.
+   */
+  queueRelocate: [report: RelocateReport];
 
   /**
    * Fired when a track starts playing.

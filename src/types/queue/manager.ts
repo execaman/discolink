@@ -32,3 +32,83 @@ export interface CreateQueueOptions<Context extends Record<string, unknown> = Qu
   node?: string;
   context?: Context;
 }
+
+/**
+ * Target of a sync operation
+ */
+export type SyncTarget = "local" | "remote";
+
+/**
+ * Outcome of a sync or relocate operation
+ */
+export type OperationStatus = "complete" | "partial" | "failed" | "noop";
+
+/**
+ * Reason a queue was skipped during relocation
+ */
+export type RelocateSkipReason = "unusable" | "reconnecting" | "changingNode" | "noTargets";
+
+/**
+ * Summary of a sync operation
+ */
+export interface SyncReport {
+  /**
+   * Name of the node
+   */
+  node: string;
+
+  /**
+   * Target of the operation
+   */
+  target: SyncTarget;
+
+  /**
+   * Outcome of the operation
+   */
+  status: OperationStatus;
+
+  /**
+   * Ids of guilds that were synced
+   */
+  synced: string[];
+
+  /**
+   * Ids of guilds that failed to sync, with errors
+   */
+  failed: { guildId: string; error: Error }[];
+
+  /**
+   * Present when target is `local` and fetching players failed
+   */
+  error?: Error;
+}
+
+/**
+ * Summary of a relocate operation
+ */
+export interface RelocateReport {
+  /**
+   * Name of the node queues were relocated from
+   */
+  from: string;
+
+  /**
+   * Outcome of the operation
+   */
+  status: OperationStatus;
+
+  /**
+   * Queues that were relocated
+   */
+  relocated: { guildId: string; to: string }[];
+
+  /**
+   * Queues that were skipped
+   */
+  skipped: { guildId: string; reason: RelocateSkipReason }[];
+
+  /**
+   * Queues that failed to relocate
+   */
+  failed: { guildId: string; to: string; error: Error }[];
+}
