@@ -8,19 +8,19 @@ workflows:
         - 'github/codeql-action@v4.39.7'
     '.github/workflows/coverage.yml':
         - 'actions/checkout@v7.0.1'
-        - 'codecov/codecov-action@v7.1.1'
-        - 'voidzero-dev/setup-vp@v1.23.1'
+        - 'codecov/codecov-action@v7.2.0'
+        - 'voidzero-dev/setup-vp@v1.23.2'
     '.github/workflows/documentation.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/configure-pages@v6.0.0'
         - 'actions/deploy-pages@v5.0.1'
         - 'actions/upload-pages-artifact@v5.0.1'
-        - 'voidzero-dev/setup-vp@v1.23.1'
+        - 'voidzero-dev/setup-vp@v1.23.2'
     '.github/workflows/publication.yml':
         - 'actions/checkout@v7.0.1'
         - 'googleapis/release-please-action@v5.0.4'
-        - 'voidzero-dev/setup-vp@v1.23.1'
+        - 'voidzero-dev/setup-vp@v1.23.2'
 dependencies:
     'actions/cache@v6.1.0':
         ref: 'v6.1.0'
@@ -59,9 +59,9 @@ dependencies:
         repo_id: 496012378
         uses:
             - 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
-    'codecov/codecov-action@v7.1.1':
-        ref: 'v7.1.1'
-        commit: 'sha1-303a32d7a59b442fa8d48b6a1cc6825c09c847a5'
+    'codecov/codecov-action@v7.2.0':
+        ref: 'v7.2.0'
+        commit: 'sha1-84b928902c8a96b3233d9019a0c1384c2a593d32'
         owner_id: 8226205
         repo_id: 200299178
         uses:
@@ -76,8 +76,8 @@ dependencies:
         commit: 'sha1-27f1e904f8f8f51ba798e71484ab92895a74d0dc'
         owner_id: 16785467
         repo_id: 262236530
-    'voidzero-dev/setup-vp@v1.23.1':
-        ref: 'v1.23.1'
-        commit: 'sha1-18364cd6654b7cbd8e66ce9e864c858e19681f28'
+    'voidzero-dev/setup-vp@v1.23.2':
+        ref: 'v1.23.2'
+        commit: 'sha1-f73b5bad028718b08aaee25279c97aecd73644b3'
         owner_id: 149750581
         repo_id: 1133264797
