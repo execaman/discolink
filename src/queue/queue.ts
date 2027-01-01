@@ -381,7 +381,7 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
 
   /**
    * Clear tracks from the queue
-   * @param group `history` or `upcoming` (both if none specified)
+   * @param group `history` or `upcoming` (all, including current when stopped, if none specified)
    */
   clear(group?: "history" | "upcoming") {
     switch (group) {
@@ -394,6 +394,7 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
       default:
         this.#history.length = 0;
         this.#upcoming.length = 0;
+        if (this.stopped) this.#current = null;
     }
   }
 
