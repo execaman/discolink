@@ -8,10 +8,13 @@ import { LoadType } from "@/types";
 import { VoiceManager } from "@/voice";
 
 import type {
+  CommonUserData,
   ConstrainEventMap,
   CreateQueueOptions,
+  JsonObject,
   MergeUnionType,
   PlayOptions,
+  PlayableSource,
   PlayerEventMap,
   PlayerInstanceOptions,
   PlayerOptions,
@@ -79,14 +82,25 @@ export class Player<
     } satisfies { [k in keyof Player]?: PropertyDescriptor });
   }
 
+  /**
+   * Whether the player is initialized
+   */
   get ready() {
     return this.#initialized;
   }
 
+  /**
+   * Id of the Discord bot
+   */
   get clientId() {
     return this.#clientId;
   }
 
+  /**
+   * Initialize the player
+   * @param clientId Id of the Discord bot
+   * @param nodes List of node create options
+   */
   async init(clientId: string, nodes = this.options.nodes) {
     if (!isString(clientId, SnowflakeRegex)) throw new Error("Client Id is not a valid Discord Id");
     if (this.#initPromise !== null) return this.#initPromise;
@@ -107,8 +121,8 @@ export class Player<
       resolver.reject(err);
     } finally {
       this.#initPromise = null;
-      return resolver.promise;
     }
+    return resolver.promise;
   }
 
   /**
@@ -129,8 +143,17 @@ export class Player<
   }
 
   /**
+   * Clear tracks from a guild's queue
+   * @param guildId Id of the guild
+   * @param group `history` or `upcoming` (both if none specified)
+   */
+  clearQueue(guildId: string, group?: "history" | "upcoming") {
+    return this.getQueue(guildId, true).clear(group);
+  }
+
+  /**
    * Create (or get) the queue of a guild
-   * @param options Options for customization
+   * @param options Queue create options
    */
   async createQueue(options: CreateQueueOptions<Context>) {
     return this.queues.create(options);
@@ -148,7 +171,7 @@ export class Player<
   /**
    * Search tracks by query
    * @param query Query or URL
-   * @param options Options for customization
+   * @param options Search options
    */
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
     if (!isString(query, "non-empty")) throw new Error("Query must be a non-empty string");
@@ -176,12 +199,12 @@ export class Player<
   }
 
   /**
-   * Add (or search) and play the first resolvable track from source
+   * Add (or resolve) a source to a guild's queue and start playback if the queue is stopped
    * @param source Source to play from
-   * @param options Options for customization
+   * @param options Play options
    */
-  async play(source: string | Parameters<Queue["add"]>[0], options: PlayOptions<Context>) {
-    const _options = { ...options };
+  async play(source: string | PlayableSource, options: PlayOptions<Context>) {
+    const _options: typeof options = { useSameNode: this.options.useSameNode, ...options };
     let queue = this.queues.get(_options.guildId);
     if (typeof source === "string") {
       let result: SearchResult;
@@ -190,22 +213,76 @@ export class Player<
       if (result.type === "empty") throw new Error(`No results found for '${source}'`);
       if (result.type === "error") throw new Error(result.data.message ?? result.data.cause, { cause: result.data });
       source = result.type === "query" ? result.data[0]! : result.data;
-      _options.node ??= result.node;
+      if (_options.node === undefined && _options.useSameNode) _options.node = result.node;
     }
     queue ??= await this.queues.create(_options);
-    if (_options.context !== undefined) Object.assign(queue.context, _options.context);
     queue.add(source, _options.userData);
-    if (queue.stopped) await queue.resume();
+    if (queue.stopped) {
+      await queue.play(0, {
+        ...(_options.startTime === undefined ? {} : { startTime: _options.startTime }),
+        ...(_options.endTime === undefined ? {} : { endTime: _options.endTime }),
+        ...(_options.noReplace === undefined ? {} : { noReplace: _options.noReplace }),
+      });
+    }
     return queue;
+  }
+
+  /**
+   * Add a track, list of tracks, or playlist to a guild's queue
+   * @param guildId Id of the guild
+   * @param source Track, list of tracks, or playlist to add
+   * @param userData Object shallow-merged into the user data of each track from the source
+   */
+  add<UserData extends JsonObject = CommonUserData>(guildId: string, source: PlayableSource, userData?: UserData) {
+    return this.getQueue(guildId, true).add(source, userData);
+  }
+
+  /**
+   * Add related tracks to a guild's queue
+   * @param guildId Id of the guild
+   * @param source Track to refer (`null` or `undefined` for default)
+   * @param userData Object shallow-merged into the user data of each related track
+   */
+  async addRelated<UserData extends JsonObject = CommonUserData>(
+    guildId: string,
+    source?: Track | null,
+    userData?: UserData
+  ) {
+    return this.getQueue(guildId, true).addRelated(source, userData);
+  }
+
+  /**
+   * Shuffle upcoming tracks of a queue
+   * @param guildId Id of the guild
+   */
+  shuffle(guildId: string) {
+    return this.getQueue(guildId, true).shuffle();
+  }
+
+  /**
+   * Remove a specific track from a guild's queue
+   * @param guildId Id of the guild
+   * @param index Queue index (`0` current, `> 0` upcoming, `< 0` history)
+   */
+  remove(guildId: string, index: number): Track | undefined;
+  /**
+   * Remove multiple tracks from a guild's queue
+   * @param guildId Id of the guild
+   * @param indices Queue indices (`0` current, `> 0` upcoming, `< 0` history)
+   */
+  remove(guildId: string, indices: number[]): Track[];
+  remove(guildId: string, input: number | number[]) {
+    const queue = this.getQueue(guildId, true);
+    return Array.isArray(input) ? queue.remove(input) : queue.remove(input);
   }
 
   /**
    * Jump to a specific track in queue
    * @param guildId Id of the guild
-   * @param index Index of the track
+   * @param index Queue index (`0` current, `> 0` upcoming, `< 0` history)
    */
-  async jump(guildId: string, index: number) {
-    return this.getQueue(guildId, true).jump(index);
+  async jump(guildId: string, index = 0) {
+    return this.getQueue(guildId, true).play(index);
   }
 
   /**
@@ -214,14 +291,6 @@ export class Player<
    */
   async pause(guildId: string) {
     return this.getQueue(guildId, true).pause();
-  }
-
-  /**
-   * Play the previous track in queue
-   * @param guildId Id of the guild
-   */
-  async previous(guildId: string) {
-    return this.getQueue(guildId, true).previous();
   }
 
   /**
@@ -242,6 +311,31 @@ export class Player<
   }
 
   /**
+   * Set volume of a queue
+   * @param guildId Id of the guild
+   * @param volume Numeric value between 0 and 1000
+   */
+  async setVolume(guildId: string, volume: number) {
+    return this.getQueue(guildId, true).setVolume(volume);
+  }
+
+  /**
+   * Play the next track in queue
+   * @param guildId Id of the guild
+   */
+  async next(guildId: string) {
+    return this.getQueue(guildId, true).next();
+  }
+
+  /**
+   * Play the previous track in queue
+   * @param guildId Id of the guild
+   */
+  async previous(guildId: string) {
+    return this.getQueue(guildId, true).previous();
+  }
+
+  /**
    * Set autoplay of a queue
    * @param guildId Id of the guild
    * @param autoplay Whether to enable autoplay (`false` by default)
@@ -257,32 +351,6 @@ export class Player<
    */
   setRepeatMode(guildId: string, repeatMode: RepeatMode) {
     return this.getQueue(guildId, true).setRepeatMode(repeatMode);
-  }
-
-  /**
-   * Set volume of a queue
-   * @param guildId Id of the guild
-   * @param volume Numeric value between 0 and 1000
-   */
-  async setVolume(guildId: string, volume: number) {
-    return this.getQueue(guildId, true).setVolume(volume);
-  }
-
-  /**
-   * Shuffle tracks of a queue
-   * @param guildId Id of the guild
-   * @param includePrevious Whether to move previous tracks to current
-   */
-  shuffle(guildId: string, includePrevious?: boolean) {
-    return this.getQueue(guildId, true).shuffle(includePrevious);
-  }
-
-  /**
-   * Play the next track in queue
-   * @param guildId Id of the guild
-   */
-  async next(guildId: string) {
-    return this.getQueue(guildId, true).next();
   }
 
   /**
