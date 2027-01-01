@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.0.1](https://github.com/execaman/discolink/compare/v7.0.0...v7.0.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **Queue:** remove current track if stopped in clear() ([#181](https://github.com/execaman/discolink/issues/181)) ([a8b9a6c](https://github.com/execaman/discolink/commit/a8b9a6c1c5b9c97ad663eab05238ee1bd16629d3))
+
 ## [7.0.0](https://github.com/execaman/discolink/compare/v6.3.0...v7.0.0) (2027-01-01)
 
 
