@@ -1,18 +1,9 @@
-import { setImmediate } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 
-import {
-  OnEventUpdateSymbol,
-  OnPingUpdateSymbol,
-  OnStateUpdateSymbol,
-  OnVoiceCloseSymbol,
-  QueueCreateSymbol,
-  QueueDestroySymbol,
-  UpdateSymbol,
-  VoiceDestroySymbol,
-} from "@/constants/symbols";
-import { isRecord, noop } from "@/functions";
+import { isRecord } from "@/functions";
 import { Queue, Track } from "@/queue";
 import { EventType, QueueEndReason, TrackEndReason } from "@/types";
+import { VoiceManager, VoiceRegion, VoiceState } from "@/voice";
 
 import type { Player } from "@/main";
 import type { Node } from "@/node";
@@ -21,11 +12,13 @@ import type {
   APITrack,
   CreateQueueOptions,
   EventPayload,
+  LocalSyncReport,
   OperationStatus,
   PlayerUpdatePayload,
   QueueContext,
   RelocateReport,
   RelocateSkipReason,
+  RemoteSyncReport,
   SyncReport,
   SyncTarget,
   TrackEndEventPayload,
@@ -52,6 +45,8 @@ interface RelocateTarget {
 export class QueueManager<Context extends Record<string, unknown> = QueueContext> implements Partial<
   Map<string, Queue<Context>>
 > {
+  #player: Player;
+
   #cache = new Map<string, APIPlayer>();
   #queues = new Map<string, Queue<Context>>();
 
@@ -61,17 +56,13 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
   #syncs = new Map<string, Promise<SyncReport>>();
   #relocates = new Map<string, Promise<RelocateReport>>();
 
-  readonly player: Player;
-
   constructor(player: Player) {
-    if (player.queues === undefined) this.player = player;
+    if (player.queues === undefined) this.#player = player;
     else throw new Error("Manager already exists for this Player");
+  }
 
-    Object.defineProperty(this, "player" satisfies keyof QueueManager, {
-      writable: false,
-      enumerable: false,
-      configurable: false,
-    });
+  get player() {
+    return this.#player;
   }
 
   get size() {
@@ -111,24 +102,15 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
    * @param options Options for creating the queue
    */
   async create(options: CreateQueueOptions<Context>) {
-    if (!isRecord(options)) throw new Error("Queue create options must be an object");
+    if (!isRecord(options)) throw new Error("Create options must be an object");
     if (this.#creates.has(options.guildId)) return this.#creates.get(options.guildId)!;
 
-    const resolver = Promise.withResolvers<Queue<Context>>();
-    this.#creates.set(options.guildId, resolver.promise);
-
-    await this.#destroys.get(options.guildId);
+    const promise = this.#create(options);
+    this.#creates.set(options.guildId, promise);
     try {
-      if (!this.player.voices.has(options.guildId)) {
-        await this.player.voices.connect(options.guildId, options.voiceId, options);
-      }
-      const queue = this[QueueCreateSymbol](options);
-      resolver.resolve(queue);
-    } catch (err) {
-      resolver.reject(err);
+      return await promise;
     } finally {
       this.#creates.delete(options.guildId);
-      return resolver.promise;
     }
   }
 
@@ -138,28 +120,14 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
    * @param reason Reason for destroying
    */
   async destroy(guildId: string, reason = "destroyed") {
-    try {
-      await this.#creates.get(guildId);
-    } catch {}
-
     if (this.#destroys.has(guildId)) return this.#destroys.get(guildId)!;
 
-    const queue = this.#queues.get(guildId);
-    if (!queue) return;
-
-    const resolver = Promise.withResolvers<void>();
-    this.#destroys.set(guildId, resolver.promise);
+    const promise = this.#destroy(guildId, reason);
+    this.#destroys.set(guildId, promise);
     try {
-      await queue.rest.destroyPlayer(guildId).catch(noop);
-      await this.player.voices.disconnect(guildId);
-      this.player.voices[VoiceDestroySymbol](guildId);
-      this.#cache.delete(guildId);
-      this.#queues.delete(guildId);
-      this.player.emit("queueDestroy", queue, reason);
+      return await promise;
     } finally {
       this.#destroys.delete(guildId);
-      resolver.resolve();
-      return resolver.promise;
     }
   }
 
@@ -167,10 +135,15 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
    * Sync queues by node
    * @param node Name of the node
    * @param target `local` for queue, `remote` for node (`local` by default)
-   * @returns Summary of synced and failed guilds
+   * @param delay Delay in milliseconds between each queue sync (`remote`) operation
+   * @returns Summary of synced and missed/failed guilds
    */
-  async sync(node: string, target: SyncTarget = "local"): Promise<SyncReport> {
-    const _node = this.player.nodes.get(node);
+  async sync(
+    node: string,
+    target: SyncTarget = "local",
+    delay = this.#player.options.remoteSyncDelay
+  ): Promise<SyncReport> {
+    const _node = this.#player.nodes.get(node);
     if (!_node) throw new Error(`Node '${node}' not found`);
     if (!_node.ready) throw new Error(`Node '${node}' not ready`);
 
@@ -179,7 +152,7 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
     const key = `${node}:${target}`;
     if (this.#syncs.has(key)) return this.#syncs.get(key)!;
 
-    const promise = this.#sync(_node, target);
+    const promise = this.#sync(_node, target, delay);
     this.#syncs.set(key, promise);
     try {
       return await promise;
@@ -191,19 +164,45 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
   /**
    * Relocate queues by node
    * @param node Name of the node
+   * @param delay Delay in milliseconds between each queue relocation
    * @returns Summary of relocated, skipped, and failed queues
    */
-  async relocate(node: string): Promise<RelocateReport> {
-    if (!this.player.nodes.has(node)) throw new Error(`Node '${node}' not found`);
+  async relocate(node: string, delay = this.#player.options.relocationDelay): Promise<RelocateReport> {
+    if (!this.#player.nodes.has(node)) throw new Error(`Node '${node}' not found`);
     if (this.#relocates.has(node)) return this.#relocates.get(node)!;
 
-    const promise = this.#relocate(node);
+    const promise = this.#relocate(node, delay);
     this.#relocates.set(node, promise);
     try {
       return await promise;
     } finally {
       this.#relocates.delete(node);
     }
+  }
+
+  async #create(options: CreateQueueOptions<Context>) {
+    await this.#destroys.get(options.guildId);
+    if (!this.#player.voices.has(options.guildId)) {
+      await this.#player.voices.connect(options.guildId, options.voiceId, options);
+    }
+    return QueueManager._create(this, options);
+  }
+
+  async #destroy(guildId: string, reason: string) {
+    try {
+      await this.#creates.get(guildId);
+    } catch {}
+    const queue = this.#queues.get(guildId);
+    if (!queue) return;
+    try {
+      await VoiceState._changePromise(queue.voice);
+      await queue.rest.destroyPlayer(guildId);
+    } catch {}
+    await this.#player.voices.disconnect(guildId);
+    VoiceManager._delete(this.#player.voices, guildId);
+    this.#cache.delete(guildId);
+    this.#queues.delete(guildId);
+    this.#player.emit("queueDestroy", queue, reason);
   }
 
   #error(err: any) {
@@ -216,29 +215,27 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
     return done === 0 ? "failed" : "partial";
   }
 
-  async #sync(node: Node, target: SyncTarget) {
-    const report = target === "local" ? await this.#syncLocal(node) : await this.#syncRemote(node.name);
-    this.player.emit("queueSync", report);
+  async #sync(node: Node, target: SyncTarget, delay: number) {
+    const report = target === "local" ? await this.#syncLocal(node) : await this.#syncRemote(node.name, delay);
+    this.#player.emit("queueSync", report);
     return report;
   }
 
   async #syncLocal(node: Node) {
-    const report: SyncReport = { node: node.name, target: "local", status: "noop", synced: [], failed: [] };
-    try {
-      for (const player of await node.rest.fetchPlayers()) {
-        this[UpdateSymbol](player.guildId, player);
-        if (this.#cache.has(player.guildId)) report.synced.push(player.guildId);
+    const report: LocalSyncReport = { node: node.name, target: "local", status: "noop", synced: [], missed: [] };
+    for (const player of await node.rest.fetchPlayers()) {
+      if (!this.#cache.has(player.guildId)) report.missed.push(player);
+      else {
+        QueueManager._update(this, player.guildId, player);
+        report.synced.push(player.guildId);
       }
-      report.status = this.#status(report.synced.length, 0);
-    } catch (err) {
-      report.status = "failed";
-      report.error = this.#error(err);
     }
+    report.status = this.#status(report.synced.length, report.missed.length);
     return report;
   }
 
-  async #syncRemote(node: string) {
-    const report: SyncReport = { node, target: "remote", status: "noop", synced: [], failed: [] };
+  async #syncRemote(node: string, delay: number) {
+    const report: RemoteSyncReport = { node, target: "remote", status: "noop", synced: [], failed: [] };
     for (const queue of this.#queues.values().filter((q) => q.node.name === node)) {
       try {
         await queue.sync("remote");
@@ -246,7 +243,7 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
       } catch (err) {
         report.failed.push({ guildId: queue.guildId, error: this.#error(err) });
       }
-      await setImmediate();
+      await setTimeout(delay);
     }
     report.status = this.#status(report.synced.length, report.failed.length);
     return report;
@@ -271,8 +268,8 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
   #relocateTargets(node: string) {
     const targets: RelocateTarget[] = [];
     let totalScore = 0;
-    for (const [name, stats] of this.player.nodes.metrics) {
-      if (name === node || !this.player.nodes.state(name, "ready")) continue;
+    for (const [name, stats] of this.#player.nodes.metrics) {
+      if (name === node || !this.#player.nodes.state(name, "ready")) continue;
       const score = stats.memory * 0.6 + stats.workload * 0.4;
       totalScore += score;
       targets.push({ name, score, load: 0, limit: 0 });
@@ -287,7 +284,7 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
     return targets;
   }
 
-  async #relocate(node: string) {
+  async #relocate(node: string, delay: number) {
     const report: RelocateReport = { from: node, status: "noop", relocated: [], skipped: [], failed: [] };
     const targets = this.#relocateTargets(node);
 
@@ -323,120 +320,135 @@ export class QueueManager<Context extends Record<string, unknown> = QueueContext
       } catch (err) {
         report.failed.push({ guildId: entry.value.guildId, to: target.name, error: this.#error(err) });
       }
-      await setImmediate();
+      await setTimeout(delay);
     }
     report.status = this.#status(report.relocated.length, report.failed.length);
-    this.player.emit("queueRelocate", report);
+    this.#player.emit("queueRelocate", report);
     return report;
   }
 
   #getLocalTrack(queue: Queue, track: APITrack, replaced = false) {
-    if (!replaced && queue.track?.id === track.info.identifier) return queue.track;
+    if (!replaced && queue.current?.id === track.info.identifier) return queue.current;
     return new Track(track);
   }
 
   #onTrackStart(queue: Queue, payload: TrackStartEventPayload) {
-    this.player.emit("trackStart", queue, this.#getLocalTrack(queue, payload.track));
+    const track = this.#getLocalTrack(queue, payload.track);
+    this.#player.emit("trackStart", queue, track);
   }
 
   #onTrackError(queue: Queue, payload: TrackExceptionEventPayload) {
     const track = this.#getLocalTrack(queue, payload.track);
-    this.player.emit("trackError", queue, track, payload.exception);
+    this.#player.emit("trackError", queue, track, payload.exception);
   }
 
   #onTrackStuck(queue: Queue, payload: TrackStuckEventPayload) {
     const track = this.#getLocalTrack(queue, payload.track);
-    this.player.emit("trackStuck", queue, track, payload.thresholdMs);
+    this.#player.emit("trackStuck", queue, track, payload.thresholdMs);
   }
 
   async #onTrackEnd(queue: Queue, payload: TrackEndEventPayload) {
-    const track = this.#getLocalTrack(queue, payload.track, payload.reason === TrackEndReason.Replaced);
-    switch (payload.reason) {
-      case TrackEndReason.Cleanup:
-        if (track.id !== queue.track?.id) break;
-        queue.previousTracks.push(queue.tracks.shift()!);
-        break;
-      case TrackEndReason.Finished:
-        if (track.id !== queue.track?.id) break;
-        if (queue.repeatMode !== "track") queue.previousTracks.push(queue.tracks.shift()!);
-        break;
-      default:
-        this.player.emit("trackFinish", queue, track, payload.reason);
-        return;
+    const reason = payload.reason;
+    const track = this.#getLocalTrack(queue, payload.track, reason === TrackEndReason.Replaced);
+    this.#player.emit("trackFinish", queue, track, reason);
+
+    if (reason !== TrackEndReason.Finished) return;
+
+    if (queue.repeatMode !== "track" && track === queue.current) {
+      queue.remove(0);
+      queue.history.push(track);
     }
-    this.player.emit("trackFinish", queue, track, payload.reason);
     try {
+      const autoplay = queue.autoplay;
       if (queue.finished) {
-        if (queue.hasPrevious && queue.repeatMode === "queue") queue.tracks.push(queue.previousTracks.shift()!);
-        else if (queue.autoplay) await queue.addRelated(track);
+        if (queue.repeatMode === "queue" && queue.hasPrevious) queue.upcoming.push(queue.history.shift()!);
+        else if (autoplay) await queue.addRelated(track);
       }
       if (!queue.finished) {
         await queue.resume();
         return;
       }
-      const reason = queue.autoplay ? QueueEndReason.NoRelated : QueueEndReason.Finished;
-      this.player.emit("queueFinish", queue, reason);
+      this.#player.emit("queueFinish", queue, autoplay ? QueueEndReason.NoRelated : QueueEndReason.Finished);
     } catch (err) {
-      this.player.emit("queueFinish", queue, QueueEndReason.RequestFailed, err);
+      this.#player.emit("queueFinish", queue, QueueEndReason.RequestFailed, err);
     }
   }
 
-  [OnStateUpdateSymbol](payload: PlayerUpdatePayload) {
-    const queue = this.#queues.get(payload.guildId);
+  /**
+   * @internal
+   */
+  static _onStateUpdate(self: QueueManager, payload: PlayerUpdatePayload) {
+    const queue = self.#queues.get(payload.guildId);
     if (!queue) return;
-    this[UpdateSymbol](payload.guildId, { state: payload.state });
-    this.player.voices.regions.get(queue.voice.regionId)?.[OnPingUpdateSymbol](queue.node.name, payload.state);
-    this.player.emit("queueUpdate", queue, payload.state);
+    QueueManager._update(self, payload.guildId, { state: payload.state });
+    const region = self.#player.voices.regions.get(queue.voice.regionId);
+    if (region !== undefined) VoiceRegion._onPingUpdate(region, queue.node.name, payload.state);
+    self.#player.emit("queueUpdate", queue, payload.state);
   }
 
-  async [OnEventUpdateSymbol](payload: EventPayload) {
-    const cache = this.#cache.get(payload.guildId);
-    const queue = this.#queues.get(payload.guildId);
+  /**
+   * @internal
+   */
+  static async _onEventUpdate(self: QueueManager, payload: EventPayload) {
+    const cache = self.#cache.get(payload.guildId);
+    const queue = self.#queues.get(payload.guildId);
 
     if (!cache || !queue) return;
 
     switch (payload.type) {
       case EventType.TrackStart:
         cache.track = payload.track;
-        this.#onTrackStart(queue, payload);
+        self.#onTrackStart(queue, payload);
         break;
 
       case EventType.TrackEnd:
         cache.track = null;
-        return this.#onTrackEnd(queue, payload);
+        return self.#onTrackEnd(queue, payload);
 
       case EventType.TrackException:
         cache.track = null;
-        this.#onTrackError(queue, payload);
+        self.#onTrackError(queue, payload);
         break;
 
       case EventType.TrackStuck:
         cache.track = payload.track;
-        this.#onTrackStuck(queue, payload);
+        self.#onTrackStuck(queue, payload);
         break;
 
       case EventType.WebSocketClosed:
         cache.state.connected = false;
-        return this.player.voices[OnVoiceCloseSymbol](queue.voice, payload);
+        return VoiceManager._onVoiceClose(self.#player.voices, queue.voice, payload);
     }
   }
 
-  [QueueCreateSymbol](options: CreateQueueOptions<Context>) {
-    if (this.#queues.has(options.guildId)) return this.#queues.get(options.guildId)!;
-    const queue = new Queue<Context>(this.player, options.guildId, options.context);
-    this.#queues.set(options.guildId, queue);
-    this.player.emit("queueCreate", queue);
+  /**
+   * @internal
+   */
+  static _create<Context extends Record<string, unknown> = QueueContext>(
+    self: QueueManager<Context>,
+    options: CreateQueueOptions<Context>
+  ) {
+    if (self.#queues.has(options.guildId)) return self.#queues.get(options.guildId)!;
+    const queue = new Queue(self.#player, options.guildId, options.context);
+    self.#queues.set(options.guildId, queue);
+    self.#player.emit("queueCreate", queue);
     return queue;
   }
 
-  [QueueDestroySymbol](guildId: string) {
-    return this.#destroys.get(guildId);
+  /**
+   * @internal
+   */
+  static _update(self: QueueManager, guildId: string, payload: Partial<APIPlayer>, partial = true) {
+    const data = self.#cache.get(guildId);
+    if (data !== undefined) Object.assign(data, payload);
+    else if (!partial) self.#cache.set(guildId, payload as APIPlayer);
   }
 
-  [UpdateSymbol](guildId: string, payload: Partial<APIPlayer>, partial = true) {
-    const data = this.#cache.get(guildId);
-    if (data !== undefined) Object.assign(data, payload);
-    else if (!partial) this.#cache.set(guildId, payload as APIPlayer);
+  /**
+   * @internal
+   */
+  static _destroying(self: QueueManager, guildId: string) {
+    return self.#destroys.has(guildId);
   }
 
   [Symbol.iterator]() {

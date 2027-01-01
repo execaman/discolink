@@ -39,12 +39,22 @@ export class Track<UserData extends JsonObject = CommonUserData, PluginInfo exte
   isSeekable = false;
 
   /**
-   * Duration of the track in milliseconds
+   * Position of the track in milliseconds
+   */
+  position = 0;
+
+  /**
+   * Formatted position of the track
+   */
+  formattedPosition = "00:00";
+
+  /**
+   * Duration of the track in milliseconds (`Infinity` if live)
    */
   duration = 0;
 
   /**
-   * Formatted duration of the track
+   * Formatted duration of the track (`Live` if live)
    */
   formattedDuration = "00:00";
 
@@ -103,6 +113,11 @@ export class Track<UserData extends JsonObject = CommonUserData, PluginInfo exte
 
     if (data.info.isStream) this.isLive = true;
     if (data.info.isSeekable) this.isSeekable = true;
+
+    if (isNumber(data.info.position, "natural")) {
+      this.position = data.info.position;
+      this.formattedPosition = formatDuration(this.position);
+    }
 
     if (this.isLive) {
       this.duration = Number.POSITIVE_INFINITY;

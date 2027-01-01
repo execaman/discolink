@@ -40,6 +40,8 @@ describe("Track", () => {
       expect(t.id).toBe("id");
       expect(t.encoded).toBe("data");
       expect(t.author).toBe("Unknown Author");
+      expect(t.position).toBe(0);
+      expect(t.formattedPosition).toBe("00:00");
       expect(t.duration).toBe(0);
       expect(t.formattedDuration).toBe("00:00");
       expect(t.isLive).toBe(false);
@@ -56,6 +58,7 @@ describe("Track", () => {
           ...info,
           isStream: true,
           length: 12345,
+          position: 10000,
           uri: "http://example.com/audio.mp3",
           artworkUrl: "http://example.com/artwork.png",
           isrc: "isrc",
@@ -67,6 +70,8 @@ describe("Track", () => {
       });
 
       expect(t.artworkUrl).toBe("http://example.com/artwork.png");
+      expect(t.position).toBe(10000);
+      expect(t.formattedPosition).toBe("00:10");
       expect(t.duration).toBe(Number.POSITIVE_INFINITY);
       expect(t.formattedDuration).toBe("Live");
       expect(t.isLive).toBe(true);
