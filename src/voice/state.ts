@@ -1,5 +1,5 @@
-import { NodeChangeSymbol, QueueDestroySymbol } from "@/constants/symbols";
 import { noop } from "@/functions";
+import { QueueManager } from "@/queue";
 
 import type { Player } from "@/main";
 import type { Node } from "@/node";
@@ -9,19 +9,19 @@ import type { APIPlayer, BotVoiceState, PlayerUpdateRequestBody } from "@/types"
  * Class representing voice state of the bot as a guild member
  */
 export class VoiceState {
+  #player: Player;
+  #node: Node;
+
+  #cache: APIPlayer;
+  #state: BotVoiceState;
+
   #changePromise: Promise<void> | null = null;
   #reconnectPromise: Promise<VoiceState> | null = null;
-
-  #state: BotVoiceState;
-  #player: APIPlayer;
-
-  #node: Node;
 
   /**
    * Id of the guild
    */
   readonly guildId: string;
-  readonly player: Player;
 
   constructor(player: Player, node: string, guildId: string) {
     if (player.voices.has(guildId)) throw new Error(`An identical voice state already exists`);
@@ -37,23 +37,22 @@ export class VoiceState {
     const _player = player.queues.cache.get(guildId);
     if (!_player) throw new Error(`No player found for guild '${guildId}'`);
 
+    this.#player = player;
     this.#node = _node;
 
+    this.#cache = _player;
     this.#state = state;
-    this.#player = _player;
 
     this.guildId = guildId;
-    this.player = player;
 
-    const immutable: PropertyDescriptor = {
+    Object.defineProperty(this, "guildId" satisfies keyof VoiceState, {
       writable: false,
       configurable: false,
-    };
+    });
+  }
 
-    Object.defineProperties(this, {
-      guildId: immutable,
-      player: { ...immutable, enumerable: false },
-    } satisfies { [K in keyof VoiceState]?: PropertyDescriptor });
+  get player() {
+    return this.#player;
   }
 
   /**
@@ -67,7 +66,7 @@ export class VoiceState {
    * Ping of the node with the voice server
    */
   get ping() {
-    return this.#player.state.ping;
+    return this.#cache.state.ping;
   }
 
   /**
@@ -151,21 +150,21 @@ export class VoiceState {
    * Whether the queue associated with this voice state is (or being) destroyed
    */
   get unusable() {
-    return this.destroyed || this.player.queues[QueueDestroySymbol](this.guildId) !== undefined;
+    return this.destroyed || QueueManager._destroying(this.#player.queues, this.guildId);
   }
 
   /**
    * Whether the queue associated with this voice state is destroyed
    */
   get destroyed() {
-    return this.player.voices.get(this.guildId) !== this;
+    return this.#player.voices.get(this.guildId) !== this;
   }
 
   /**
    * Whether the node is connected to the voice server
    */
   get connected() {
-    return this.#player.state.connected;
+    return this.#cache.state.connected;
   }
 
   /**
@@ -194,7 +193,7 @@ export class VoiceState {
    * @param channelId Id of the voice channel
    */
   async connect(channelId = this.#state.channel_id) {
-    return this.player.voices.connect(this.guildId, channelId);
+    return this.#player.voices.connect(this.guildId, channelId);
   }
 
   /**
@@ -205,24 +204,24 @@ export class VoiceState {
     const resolver = Promise.withResolvers<VoiceState>();
     this.#reconnectPromise = resolver.promise;
     this.#state.reconnecting = true;
+    await this.disconnect();
     try {
-      await this.disconnect();
-      const voice = await this.connect();
-      resolver.resolve(voice);
+      await this.connect();
+      resolver.resolve(this);
     } catch (err) {
       resolver.reject(err);
     } finally {
       this.#state.reconnecting = false;
       this.#reconnectPromise = null;
-      return resolver.promise;
     }
+    return resolver.promise;
   }
 
   /**
    * Disconnect from the current voice channel
    */
   async disconnect() {
-    return this.player.voices.disconnect(this.guildId);
+    return this.#player.voices.disconnect(this.guildId);
   }
 
   /**
@@ -230,11 +229,10 @@ export class VoiceState {
    * @param name Name of the node. Auto-picks if not specified and throws if none are available.
    */
   async changeNode(name?: string) {
-    name ??= this.player.voices.regions.get(this.regionId)?.getRelevantNode(this.#node.name)?.name;
+    name ??= this.#player.voices.regions.get(this.regionId)?.getRelevantNode(this.#node.name)?.name;
     if (name === undefined) throw new Error("No nodes available");
 
-    const node = this.player.nodes.get(name);
-
+    const node = this.#player.nodes.get(name);
     if (!node) throw new Error(`Node '${name}' not found`);
     if (!node.ready) throw new Error(`Node '${name}' not ready`);
 
@@ -251,39 +249,42 @@ export class VoiceState {
         sessionId: this.#state.session_id,
         token: this.#state.token,
       },
-      filters: this.#player.filters,
-      paused: this.#player.paused,
-      volume: this.#player.volume,
+      filters: this.#cache.filters,
+      paused: this.#cache.paused,
+      volume: this.#cache.volume,
     };
 
-    const track = this.#player.track;
-    const wasPlaying = !this.#player.paused && track != null;
+    const track = this.#cache.track;
+    const wasPlaying = !this.#cache.paused && track != null;
 
-    if (wasPlaying && this.player.nodes.supports("source", track.info.sourceName, node.name)) {
+    if (wasPlaying && this.#player.nodes.supports("source", track.info.sourceName, node.name)) {
       request.track = { encoded: track.encoded, userData: track.userData };
-      request.position = this.#player.state.position;
+      request.position = this.#cache.state.position;
     }
 
     await this.#node.rest.destroyPlayer(this.guildId).catch(noop);
 
     const previousNode = this.#node;
     this.#node = node;
-
     try {
       if (this.unusable) throw new Error("Connection is (or being) destroyed");
       const player = await node.rest.updatePlayer(this.guildId, request);
-      Object.assign(this.#player, player);
-      this.player.emit("voiceChange", this, previousNode, wasPlaying);
+      Object.assign(this.#cache, player);
+      this.#player.emit("voiceChange", this, previousNode, wasPlaying);
       resolver.resolve();
     } catch (err) {
+      this.#cache.state.connected = false;
       resolver.reject(err);
     } finally {
       this.#changePromise = null;
-      return resolver.promise;
     }
+    return resolver.promise;
   }
 
-  [NodeChangeSymbol]() {
-    return this.#changePromise;
+  /**
+   * @internal
+   */
+  static _changePromise(self: VoiceState) {
+    return self.#changePromise;
   }
 }

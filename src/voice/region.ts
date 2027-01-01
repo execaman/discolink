@@ -1,49 +1,52 @@
-import { OnPingUpdateSymbol } from "@/constants/symbols";
-
 import type { Player } from "@/main";
-import type { PlayerState, VoiceNodePingStats } from "@/types";
+import type { PlayerState } from "@/types";
+
+interface VoiceNodePingStats {
+  samples: number[];
+  startTime: number;
+  lastProbe: number;
+}
 
 /**
  * Class representing a voice region, monitoring node ping
  */
 export class VoiceRegion {
+  #player: Player;
   #stats = new Map<string, VoiceNodePingStats>();
 
   /**
    * Id of this region
    */
   readonly id: string;
-  readonly player: Player;
 
   constructor(player: Player, regionId: string) {
     if (player.voices.regions.has(regionId)) throw new Error(`An identical voice region already exists`);
 
+    this.#player = player;
     this.id = regionId;
-    this.player = player;
 
-    const immutable: PropertyDescriptor = {
+    Object.defineProperty(this, "id" satisfies keyof VoiceRegion, {
       writable: false,
       configurable: false,
-    };
+    });
+  }
 
-    Object.defineProperties(this, {
-      id: immutable,
-      player: { ...immutable, enumerable: false },
-    } satisfies { [K in keyof VoiceRegion]?: PropertyDescriptor });
+  get player() {
+    return this.#player;
   }
 
   /**
    * Size (in ms) of the time window used by this region
    */
   get windowSize() {
-    return this.player.options.regionWindow;
+    return this.#player.options.regionWindow;
   }
 
   /**
    * Whether this region has data for all nodes that are ready
    */
   inSync() {
-    return !this.player.nodes.values().some((n) => n.ready && !this.#stats.has(n.name));
+    return !this.#player.nodes.values().some((n) => n.ready && !this.#stats.has(n.name));
   }
 
   /**
@@ -116,19 +119,22 @@ export class VoiceRegion {
    */
   getRelevantNode(...exclude: string[]) {
     const now = Date.now();
-    const nodes = this.player.nodes.relevant().filter((n) => !exclude.includes(n.name));
-    const penalty = Math.min(1, Math.max(0, this.player.options.voicePenalty));
+    const nodes = this.#player.nodes.relevant().filter((n) => !exclude.includes(n.name));
+    const penalty = Math.min(1, Math.max(0, this.#player.options.voicePenalty));
     return nodes.sort((a, b) => this.#nodePos(a.name, penalty, now) - this.#nodePos(b.name, penalty, now))[0];
   }
 
-  [OnPingUpdateSymbol](node: string, state: PlayerState) {
-    const stats = this.#stats.get(node);
+  /**
+   * @internal
+   */
+  static _onPingUpdate(self: VoiceRegion, node: string, state: PlayerState) {
+    const stats = self.#stats.get(node);
     if (!stats) {
-      this.#stats.set(node, { samples: [], startTime: state.time, lastProbe: state.time });
+      self.#stats.set(node, { samples: [], startTime: state.time, lastProbe: state.time });
       return;
     }
     if (!state.connected || state.ping < 0) return;
-    if (state.time - stats.startTime < this.windowSize) {
+    if (state.time - stats.startTime < self.windowSize) {
       stats.samples.push(state.ping);
       stats.lastProbe = state.time;
       return;

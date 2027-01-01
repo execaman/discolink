@@ -1,15 +1,8 @@
 import { clearTimeout, setTimeout } from "node:timers";
 
 import { SnowflakeRegex, VoiceRegionIdRegex } from "@/constants";
-import {
-  NodeChangeSymbol,
-  OnVoiceCloseSymbol,
-  QueueCreateSymbol,
-  QueueDestroySymbol,
-  UpdateSymbol,
-  VoiceDestroySymbol,
-} from "@/constants/symbols";
 import { isString, noop } from "@/functions";
+import { QueueManager } from "@/queue";
 import { VoiceCloseCodes } from "@/types";
 import { VoiceRegion, VoiceState } from "@/voice";
 
@@ -21,43 +14,55 @@ import type {
   ConnectOptions,
   CreateQueueOptions,
   DiscordDispatchPayload,
-  JoinRequest,
   PlayerUpdateRequestBody,
   VoiceServerUpdatePayload,
   VoiceStateUpdatePayload,
-  VoiceUpdatePayloads,
-  VoiceUpdateResolver,
   WebSocketClosedEventPayload,
 } from "@/types";
+
+interface JoinRequest extends PromiseWithResolvers<VoiceState> {
+  voiceId: string;
+}
+
+interface VoiceUpdatePayloads {
+  state?: VoiceStateUpdatePayload["d"];
+  server?: VoiceServerUpdatePayload["d"];
+}
+
+interface VoiceUpdateResolver extends PromiseWithResolvers<VoiceUpdatePayloads> {
+  timeout: NodeJS.Timeout;
+  updates: VoiceUpdatePayloads;
+}
 
 /**
  * Utility class for managing voice connections
  */
 export class VoiceManager implements Partial<Map<string, VoiceState>> {
+  #player: Player;
+
   #cache = new Map<string, BotVoiceState>();
   #voices = new Map<string, VoiceState>();
 
   #joins = new Map<string, JoinRequest>();
   #leaves = new Map<string, PromiseWithResolvers<void>>();
 
+  #updates = new Map<string, Promise<void>>();
   #resolvers = new Map<string, VoiceUpdateResolver>();
 
   readonly regions = new Map<string, VoiceRegion>();
-  readonly player: Player;
 
   constructor(player: Player) {
-    if (player.voices === undefined) this.player = player;
+    if (player.voices === undefined) this.#player = player;
     else throw new Error("Manager already exists for this Player");
 
-    const immutable: PropertyDescriptor = {
+    Object.defineProperty(this, "regions" satisfies keyof VoiceManager, {
       writable: false,
       configurable: false,
-    };
+    });
+  }
 
-    Object.defineProperties(this, {
-      regions: immutable,
-      player: { ...immutable, enumerable: false },
-    } satisfies { [K in keyof VoiceManager]?: PropertyDescriptor });
+  get player() {
+    return this.#player;
   }
 
   get size() {
@@ -102,35 +107,39 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
     if (!isString(guildId, SnowflakeRegex)) throw new Error("Guild Id is not a valid Discord Id");
     if (!isString(voiceId, SnowflakeRegex)) throw new Error("Voice Id is not a valid Discord Id");
 
-    await this.player.queues[QueueDestroySymbol](guildId);
-    await this.#leaves.get(guildId)?.promise;
-
     if (this.#joins.has(guildId)) {
       const request = this.#joins.get(guildId)!;
       if (request.voiceId === voiceId) return request.promise;
       throw new Error("Another connection to the same guild is in progress");
     }
 
-    let voice = this.#voices.get(guildId);
-    const inSameVC = voice?.channelId === voiceId && voice.joined;
-
-    if (inSameVC && voice?.connected) return voice;
-
     const request: JoinRequest = { ...Promise.withResolvers<VoiceState>(), voiceId };
     this.#joins.set(guildId, request);
-
     try {
+      await this.#leaves.get(guildId)?.promise;
+
+      let voice = this.#voices.get(guildId);
+      if (voice !== undefined) this.#validateVoice(voice);
+
+      const inSameVC = voice?.channelId === voiceId && voice.joined;
+      if (inSameVC && voice?.connected) {
+        request.resolve(voice);
+        return request.promise;
+      }
+
       const updates = inSameVC ? {} : await this.#awaitVoiceUpdates(guildId, voiceId, options?.timeout);
       if (!voice) voice = await this.#handleNew(updates, options);
       else await this.#handleExisting(voice, updates, false);
+
+      this.#validateVoice(voice);
       request.resolve(voice);
     } catch (err) {
-      if (!voice) await this.#awaitChannelLeave(guildId, options?.timeout);
+      if (!this.#voices.has(guildId) && !this.#leaves.has(guildId)) await this.#leave(guildId, options?.timeout);
       request.reject(err);
     } finally {
       this.#joins.delete(guildId);
-      return request.promise;
     }
+    return request.promise;
   }
 
   /**
@@ -138,39 +147,49 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
    * @param guildId Id of the guild
    * @param timeout Timeout for state update in ms
    */
-  async disconnect(guildId: string, timeout = this.player.options.voiceTimeout) {
-    if (!this.player.queues[QueueDestroySymbol](guildId)) {
-      try {
-        await this.#joins.get(guildId)?.promise;
-      } catch {}
-    }
-    return this.#awaitChannelLeave(guildId, timeout);
+  async disconnect(guildId: string, timeout = this.#player.options.voiceTimeout) {
+    if (this.#leaves.has(guildId)) return this.#leaves.get(guildId)!.promise;
+
+    const resolver = Promise.withResolvers<void>();
+    this.#leaves.set(guildId, resolver);
+
+    try {
+      await this.#joins.get(guildId)?.promise;
+    } catch {}
+    await this.#leave(guildId, timeout, resolver);
+
+    this.#leaves.delete(guildId);
+    resolver.resolve();
+    return resolver.promise;
   }
 
-  #getOrCreateRegion(regionId: string) {
+  #createRegion(endpoint: string) {
+    const regionId = endpoint.match(VoiceRegionIdRegex)?.[0] ?? "unknown";
     if (this.regions.has(regionId)) return this.regions.get(regionId)!;
-    const region = new VoiceRegion(this.player, regionId);
+    const region = new VoiceRegion(this.#player, regionId);
     this.regions.set(regionId, region);
     return region;
   }
 
-  #validateVoice(guildId: string, isNew: boolean) {
-    const v = this.#voices.get(guildId);
-    if (!isNew && (v === undefined || v.unusable)) throw new Error("Connection has been destroyed");
-    return v;
+  #validateVoice(input: string | VoiceState) {
+    const voice = typeof input === "string" ? this.#voices.get(input) : input;
+    if (!voice || voice.unusable) throw new Error("Connection is (or being) destroyed");
+    return voice;
   }
 
-  async #updatePlayer(node: Node, guildId: string, options: PlayerUpdateRequestBody, isNew = false) {
-    await this.player.queues[QueueDestroySymbol](guildId);
-    const voice = this.#validateVoice(guildId, isNew);
-    if (!isNew && voice?.changingNode) {
-      try {
-        await voice[NodeChangeSymbol]();
-      } catch {}
+  async #updatePlayer(isNew: boolean, node: Node, guildId: string, options: PlayerUpdateRequestBody) {
+    if (!isNew) {
+      const voice = this.#validateVoice(guildId);
+      if (voice.changingNode) {
+        try {
+          await VoiceState._changePromise(voice);
+        } catch {}
+        this.#validateVoice(voice);
+      }
+      node = voice.node;
     }
-    node = this.#validateVoice(guildId, isNew)?.node ?? node;
     const player = await node.rest.updatePlayer(guildId, options);
-    this.player.queues[UpdateSymbol](guildId, player, false);
+    QueueManager._update(this.#player.queues, guildId, player, false);
   }
 
   async #handleNew({ state, server }: VoiceUpdatePayloads, options?: ConnectOptions) {
@@ -182,10 +201,8 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
     if (!server) throw new Error("No server update received");
     if (server.endpoint == null) throw new Error("No server endpoint received");
 
-    const regionId = server.endpoint.match(VoiceRegionIdRegex)?.[0] ?? "unknown";
-    const region = this.#getOrCreateRegion(regionId);
-
-    const node = options?.node === undefined ? region.getRelevantNode() : this.player.nodes.get(options.node);
+    const region = this.#createRegion(server.endpoint);
+    const node = options?.node === undefined ? region.getRelevantNode() : this.#player.nodes.get(options.node);
 
     if (!node?.ready) {
       if (node !== undefined) throw new Error(`Node '${node.name}' not ready`);
@@ -197,20 +214,15 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
     if (options?.filters !== undefined) config.filters = options.filters;
     if (options?.volume !== undefined) config.volume = options.volume;
 
-    await this.#updatePlayer(
-      node,
-      server.guild_id,
-      {
-        ...config,
-        voice: {
-          channelId: state.channel_id,
-          endpoint: server.endpoint,
-          sessionId: state.session_id,
-          token: server.token,
-        },
+    await this.#updatePlayer(true, node, server.guild_id, {
+      ...config,
+      voice: {
+        channelId: state.channel_id,
+        endpoint: server.endpoint,
+        sessionId: state.session_id,
+        token: server.token,
       },
-      true
-    );
+    });
 
     this.#cache.set(server.guild_id, {
       channel_id: state.channel_id,
@@ -219,7 +231,7 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
       in_channel: true,
       mute: state.mute,
       reconnecting: false,
-      region_id: regionId,
+      region_id: region.id,
       self_deaf: state.self_deaf,
       self_mute: state.self_mute,
       session_id: state.session_id,
@@ -227,68 +239,79 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
       token: server.token,
     });
 
-    const voice = new VoiceState(this.player, node.name, server.guild_id);
+    const voice = new VoiceState(this.#player, node.name, server.guild_id);
     this.#voices.set(server.guild_id, voice);
 
     const opts: CreateQueueOptions = { guildId: server.guild_id, voiceId: state.channel_id };
     if (options?.context !== undefined) opts.context = options.context;
 
-    this.player.queues[QueueCreateSymbol](opts);
-    this.player.emit("voiceConnect", voice);
-
+    QueueManager._create(this.#player.queues, opts);
+    this.#player.emit("voiceConnect", voice);
     return voice;
   }
 
-  async #handleExisting(voice: VoiceState, { state, server }: VoiceUpdatePayloads, strict = true) {
-    if (strict && !state && !server) return;
-
-    const cache = this.#cache.get(voice.guildId);
-    if (!cache) return;
-
-    let shouldConnect = !strict && !voice.connected;
-
-    if (state !== undefined) {
-      if (state.channel_id == null) cache.in_channel = false;
-      else {
-        shouldConnect ||= !cache.in_channel || cache.channel_id !== state.channel_id;
-        cache.in_channel = true;
-        cache.channel_id = state.channel_id;
-      }
-      if (state.session_id !== cache.session_id) {
-        shouldConnect = true;
-        cache.session_id = state.session_id;
-      }
-      cache.deaf = state.deaf;
-      cache.mute = state.mute;
-      cache.self_deaf = state.self_deaf;
-      cache.self_mute = state.self_mute;
-      cache.suppress = state.suppress;
-    }
-
-    if (server?.endpoint != null) {
-      shouldConnect = true;
-      cache.token = server.token;
-      cache.endpoint = server.endpoint;
-      cache.region_id = cache.endpoint.match(VoiceRegionIdRegex)?.[0] ?? "unknown";
-      this.#getOrCreateRegion(cache.region_id);
-    }
-
-    if (!shouldConnect || !cache.in_channel) return;
-    const connected = voice.connected;
-
-    await this.#updatePlayer(voice.node, voice.guildId, {
-      voice: {
-        channelId: cache.channel_id,
-        endpoint: cache.endpoint,
-        sessionId: cache.session_id,
-        token: cache.token,
-      },
+  #serialize(guildId: string, fn: () => Promise<void>) {
+    const previous = this.#updates.get(guildId) ?? Promise.resolve();
+    const current = previous.then(fn, fn);
+    const settled = current.then(noop, noop);
+    this.#updates.set(guildId, settled);
+    settled.then(() => {
+      if (this.#updates.get(guildId) === settled) this.#updates.delete(guildId);
     });
-    if (!connected) this.player.emit("voiceConnect", voice);
+    return current;
+  }
+
+  #handleExisting(voice: VoiceState, { state, server }: VoiceUpdatePayloads, strict = true) {
+    return this.#serialize(voice.guildId, async () => {
+      if (strict && !state && !server) return;
+
+      const cache = this.#cache.get(voice.guildId);
+      if (!cache) return;
+
+      let shouldConnect = !strict && !voice.connected;
+
+      if (state !== undefined) {
+        if (state.channel_id == null) cache.in_channel = false;
+        else if (state.channel_id !== cache.channel_id || !cache.in_channel) {
+          shouldConnect = true;
+          cache.in_channel = true;
+          cache.channel_id = state.channel_id;
+        }
+        if (state.session_id !== cache.session_id) {
+          shouldConnect = true;
+          cache.session_id = state.session_id;
+        }
+        cache.deaf = state.deaf;
+        cache.mute = state.mute;
+        cache.self_deaf = state.self_deaf;
+        cache.self_mute = state.self_mute;
+        cache.suppress = state.suppress;
+      }
+
+      if (server?.endpoint != null && (server.endpoint !== cache.endpoint || server.token !== cache.token)) {
+        shouldConnect = true;
+        cache.token = server.token;
+        cache.endpoint = server.endpoint;
+        cache.region_id = this.#createRegion(server.endpoint).id;
+      }
+
+      if (!shouldConnect || !cache.in_channel) return;
+
+      const connected = voice.connected;
+      await this.#updatePlayer(false, voice.node, voice.guildId, {
+        voice: {
+          channelId: cache.channel_id,
+          endpoint: cache.endpoint,
+          sessionId: cache.session_id,
+          token: cache.token,
+        },
+      });
+      if (!connected) this.#player.emit("voiceConnect", voice);
+    });
   }
 
   async #sendVoiceUpdate(guildId: string, channelId: string | null) {
-    return this.player.options.forwardVoiceUpdate(guildId, {
+    return this.#player.options.forwardVoiceUpdate(guildId, {
       op: 4,
       d: {
         guild_id: guildId,
@@ -299,7 +322,7 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
     });
   }
 
-  async #awaitVoiceUpdates(guildId: string, voiceId: string, timeout = this.player.options.voiceTimeout) {
+  async #awaitVoiceUpdates(guildId: string, voiceId: string, timeout = this.#player.options.voiceTimeout) {
     const resolver = Promise.withResolvers<VoiceUpdatePayloads>() as VoiceUpdateResolver;
     resolver.updates = {};
     resolver.timeout = setTimeout(resolver.resolve, timeout, resolver.updates);
@@ -308,29 +331,30 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
       await this.#sendVoiceUpdate(guildId, voiceId);
       return await resolver.promise;
     } catch (err) {
-      resolver.resolve({});
-      throw err;
+      resolver.reject(err);
+      return resolver.promise;
     } finally {
       clearTimeout(resolver.timeout);
       this.#resolvers.delete(guildId);
     }
   }
 
-  async #awaitChannelLeave(guildId: string, timeout = this.player.options.voiceTimeout) {
-    if (this.#leaves.has(guildId)) return this.#leaves.get(guildId)!.promise;
+  async #leave(guildId: string, timeout = this.#player.options.voiceTimeout, resolver = this.#leaves.get(guildId)) {
     if (this.#voices.get(guildId)?.joined === false) return;
-    const resolver = Promise.withResolvers<void>();
-    this.#leaves.set(guildId, resolver);
+    const clear = resolver === undefined;
+    resolver ??= Promise.withResolvers<void>();
+    if (clear) this.#leaves.set(guildId, resolver);
     const timer = setTimeout(resolver.resolve, timeout);
     try {
       await this.#sendVoiceUpdate(guildId, null);
-      this[UpdateSymbol](guildId, { in_channel: false });
+      const cache = this.#cache.get(guildId);
+      if (cache !== undefined) cache.in_channel = false;
       await resolver.promise;
     } catch {
+      if (clear) resolver.resolve();
     } finally {
       clearTimeout(timer);
-      this.#leaves.delete(guildId);
-      resolver.resolve();
+      if (clear) this.#leaves.delete(guildId);
     }
   }
 
@@ -352,13 +376,13 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
   }
 
   async #onClientReady(data: BotReadyPayload["d"]) {
-    if (this.player.ready) return;
-    if (!this.player.options.autoInit) return;
-    return this.player.init(data.user.id);
+    if (this.#player.ready) return;
+    if (!this.#player.options.autoInit) return;
+    return this.#player.init(data.user.id);
   }
 
   async #onStateUpdate(state: VoiceStateUpdatePayload["d"]) {
-    if (!state.guild_id || state.user_id !== this.player.clientId) return;
+    if (!state.guild_id || state.user_id !== this.#player.clientId) return;
     const joined = state.channel_id != null;
     const resolver = this.#resolvers.get(state.guild_id);
     if (resolver !== undefined) {
@@ -389,37 +413,39 @@ export class VoiceManager implements Partial<Map<string, VoiceState>> {
     else resolver.resolve(resolver.updates);
   }
 
-  async [OnVoiceCloseSymbol](voice: VoiceState, payload: WebSocketClosedEventPayload) {
+  /**
+   * @internal
+   */
+  static async _onVoiceClose(self: VoiceManager, voice: VoiceState, payload: WebSocketClosedEventPayload) {
     let shouldReconnect = false;
     switch (payload.code) {
       case VoiceCloseCodes.AuthenticationFailed:
       case VoiceCloseCodes.ServerNotFound:
-      case VoiceCloseCodes.SessionNoLongerValid:
-        if (voice.reconnecting || !this.player.options.voiceReconnect) break;
-        this[UpdateSymbol](payload.guildId, { reconnecting: true });
+      case VoiceCloseCodes.SessionNoLongerValid: {
+        if (voice.reconnecting || !self.#player.options.voiceReconnect) break;
+        const cache = self.#cache.get(payload.guildId);
+        if (cache !== undefined) cache.reconnecting = !voice.unusable;
         shouldReconnect = true;
         break;
+      }
     }
-    this.player.emit("voiceClose", voice, payload.code, payload.reason, payload.byRemote);
-    if (voice.unusable || !shouldReconnect) return;
+    self.#player.emit("voiceClose", voice, payload.code, payload.reason, payload.byRemote);
+    if (!shouldReconnect || voice.unusable) return;
     try {
       await voice.reconnect();
       if (voice.joined) return;
-      this.player.emit("voiceDisconnect", voice, payload);
+      self.#player.emit("voiceDisconnect", voice, payload);
     } catch (err) {
-      this.player.emit("voiceDisconnect", voice, { ...payload, error: err });
+      self.#player.emit("voiceDisconnect", voice, { ...payload, error: err });
     }
   }
 
-  [VoiceDestroySymbol](guildId: string) {
-    this.#cache.delete(guildId);
-    this.#voices.delete(guildId);
-  }
-
-  [UpdateSymbol](guildId: string, payload: Partial<BotVoiceState>, partial = true) {
-    const data = this.#cache.get(guildId);
-    if (data !== undefined) Object.assign(data, payload);
-    else if (!partial) this.#cache.set(guildId, payload as BotVoiceState);
+  /**
+   * @internal
+   */
+  static _delete(self: VoiceManager, guildId: string) {
+    self.#cache.delete(guildId);
+    self.#voices.delete(guildId);
   }
 
   [Symbol.iterator]() {
