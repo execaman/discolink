@@ -1,6 +1,5 @@
-import { QueueDestroySymbol } from "@/constants/symbols";
 import { formatDuration, isArray, isNumber } from "@/functions";
-import { FilterManager, Playlist, Track } from "@/queue";
+import { FilterManager, Playlist, QueueManager, Track } from "@/queue";
 import { VoiceState } from "@/voice";
 
 import type { Player } from "@/main";
@@ -8,35 +7,46 @@ import type {
   APIPlayer,
   CommonUserData,
   JsonObject,
+  PlayableSource,
   PlayerUpdateQueryParams,
   PlayerUpdateRequestBody,
+  PlayTarget,
   QueueContext,
+  QueuePlayOptions,
   RepeatMode,
   SyncTarget,
 } from "@/types";
 
 /**
- * Class representing a guild's queue, wrapping over its lavalink player.
+ * Class representing a guild's queue.
  *
- * @remarks User interpretation: join of two arrays; negative for previous, zero for current, positive for next
+ * Queue index (`0` current, `> 0` upcoming, `< 0` history).
  */
 export class Queue<Context extends Record<string, unknown> = QueueContext> {
-  #player: APIPlayer;
+  #player: Player;
+  #cache: APIPlayer;
+
+  #history: Track[] = [];
+  #current: Track | null = null;
+  #upcoming: Track[] = [];
 
   #autoplay = false;
   #repeatMode: RepeatMode = "none";
 
-  #tracks: Track[] = [];
-  #previousTracks: Track[] = [];
-
   /**
-   * Context of this queue
+   * Context of the queue
    */
   context = {} as Context;
 
+  /**
+   * Voice state of the queue
+   */
   readonly voice: VoiceState;
+
+  /**
+   * Filter manager of the queue
+   */
   readonly filters: FilterManager;
-  readonly player: Player;
 
   constructor(player: Player, guildId: string, context?: Context) {
     if (player.queues.has(guildId)) throw new Error("An identical queue already exists");
@@ -47,12 +57,13 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
     const voice = player.voices.get(guildId);
     if (!voice) throw new Error(`No connection found for guild '${guildId}'`);
 
-    this.#player = _player;
+    this.#player = player;
+    this.#cache = _player;
+
     if (context !== undefined) this.context = context;
 
     this.voice = voice;
     this.filters = new FilterManager(player, guildId);
-    this.player = player;
 
     const immutable: PropertyDescriptor = {
       writable: false,
@@ -62,12 +73,22 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
     Object.defineProperties(this, {
       voice: immutable,
       filters: immutable,
-      player: { ...immutable, enumerable: false },
     } satisfies { [k in keyof Queue]?: PropertyDescriptor });
   }
 
+  get player() {
+    return this.#player;
+  }
+
   /**
-   * Node of this queue
+   * Id of the guild
+   */
+  get guildId() {
+    return this.voice.guildId;
+  }
+
+  /**
+   * Node of the queue
    */
   get node() {
     return this.voice.node;
@@ -81,45 +102,38 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
   }
 
   /**
-   * Id of the guild
+   * Whether the queue is (or being) destroyed
    */
-  get guildId() {
-    return this.voice.guildId;
+  get unusable() {
+    return this.destroyed || QueueManager._destroying(this.#player.queues, this.guildId);
   }
 
   /**
-   * Volume of the lavalink player
+   * Whether this queue instance is destroyed
    */
-  get volume() {
-    return this.#player.volume;
+  get destroyed() {
+    return this.#player.queues.get(this.guildId) !== this;
   }
 
   /**
-   * Whether the lavalink player is paused
+   * Whether the current track is paused
    */
   get paused() {
-    return this.#player.paused;
+    return this.#current !== null && this.#cache.paused && this.#cache.track != null;
   }
 
   /**
-   * Whether the queue has a track but the lavalink player doesn't
+   * Whether a current track exists but the lavalink player has no track
    */
   get stopped() {
-    return this.track !== null && this.#player.track == null;
+    return this.#current !== null && this.#cache.track == null;
   }
 
   /**
-   * Whether the queue has no previous, current, or next tracks
-   */
-  get empty() {
-    return this.finished && !this.hasPrevious;
-  }
-
-  /**
-   * Whether the queue has a track and the lavalink player is playing
+   * Whether a track is currently playing
    */
   get playing() {
-    return this.track !== null && !this.paused && this.#player.track != null;
+    return this.#current !== null && !this.#cache.paused && this.#cache.track != null;
   }
 
   /**
@@ -130,130 +144,115 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
   }
 
   /**
-   * Whether the queue has no current or next tracks
+   * Whether the queue has no tracks at all
+   */
+  get empty() {
+    return this.#current === null && this.#upcoming.length === 0 && this.#history.length === 0;
+  }
+
+  /**
+   * Whether there are no current or upcoming tracks
    */
   get finished() {
-    return this.#tracks.length === 0;
+    return this.#current === null && this.#upcoming.length === 0;
   }
 
   /**
-   * Whether this queue is (or being) destroyed
+   * Whether there is an upcoming track
    */
-  get unusable() {
-    return this.destroyed || this.destroying;
+  get hasNext() {
+    return this.#upcoming.length > 0;
   }
 
   /**
-   * Whether this queue is being destroyed
+   * Whether there is a previous track
    */
-  get destroying() {
-    return this.player.queues[QueueDestroySymbol](this.guildId) !== undefined;
+  get hasPrevious() {
+    return this.#history.length > 0;
   }
 
   /**
-   * Whether this queue instance is destroyed
+   * Previous tracks
    */
-  get destroyed() {
-    return this.player.queues.get(this.guildId) !== this;
+  get history() {
+    return this.#history;
   }
 
   /**
-   * The repeat mode of this queue
+   * Current track
+   */
+  get current() {
+    return this.#current;
+  }
+
+  /**
+   * Upcoming tracks
+   */
+  get upcoming() {
+    return this.#upcoming;
+  }
+
+  /**
+   * Volume of the lavalink player
+   */
+  get volume() {
+    return this.#cache.volume;
+  }
+
+  /**
+   * Repeat mode of the queue
    */
   get repeatMode() {
     return this.#repeatMode;
   }
 
   /**
-   * Whether the queue has a next track
-   */
-  get hasNext() {
-    return this.#tracks.length > 1;
-  }
-
-  /**
-   * Whether the queue has a previous track
-   */
-  get hasPrevious() {
-    return this.#previousTracks.length !== 0;
-  }
-
-  /**
-   * The current track
-   */
-  get track() {
-    return this.#tracks[0] ?? null;
-  }
-
-  /**
-   * The previous track
-   */
-  get previousTrack() {
-    return this.#previousTracks[this.#previousTracks.length - 1] ?? null;
-  }
-
-  /**
-   * Current tracks
-   */
-  get tracks() {
-    return this.#tracks;
-  }
-
-  /**
-   * Previous tracks
-   */
-  get previousTracks() {
-    return this.#previousTracks;
-  }
-
-  /**
-   * Number of current tracks
+   * Number of upcoming tracks
    */
   get length() {
-    return this.#tracks.length;
+    return this.#upcoming.length;
   }
 
   /**
-   * Number of current and previous tracks
+   * Number of previous, current, and upcoming tracks
    */
   get totalLength() {
-    return this.length + this.#previousTracks.length;
+    return this.#history.length + this.#upcoming.length + (this.#current === null ? 0 : 1);
   }
 
   /**
-   * Duration in milliseconds of current tracks (excluding live tracks)
+   * Current playback position in milliseconds
+   */
+  get position() {
+    if (this.#cache.paused) return this.#cache.state.position;
+    return this.#cache.state.position + (Date.now() - this.#cache.state.time);
+  }
+
+  /**
+   * Formatted current playback position
+   */
+  get formattedPosition() {
+    return formatDuration(this.position);
+  }
+
+  /**
+   * Duration of the current track in milliseconds (`Infinity` if live)
    */
   get duration() {
-    return this.#tracks.reduce((time, track) => time + (track.isLive ? 0 : track.duration), 0);
+    return this.#current?.duration ?? 0;
   }
 
   /**
-   * Formatted duration of current tracks (excluding live tracks)
+   * Formatted duration of the current track (`Live` if live)
    */
   get formattedDuration() {
-    return formatDuration(this.duration);
-  }
-
-  /**
-   * Position in milliseconds of the current track
-   */
-  get currentTime() {
-    if (this.#player.paused || !this.#player.state.connected) return this.#player.state.position;
-    if (this.#player.state.position === 0) return 0;
-    return this.#player.state.position + (Date.now() - this.#player.state.time);
-  }
-
-  /**
-   * Formatted position of the current track
-   */
-  get formattedCurrentTime() {
-    return formatDuration(this.currentTime);
+    return this.#current?.formattedDuration ?? "00:00";
   }
 
   async #update(data: PlayerUpdateRequestBody, params?: PlayerUpdateQueryParams) {
     if (this.unusable) throw new Error("Queue is (or being) destroyed");
     const player = await this.rest.updatePlayer(this.guildId, data, params);
-    Object.assign(this.#player, player);
+    Object.assign(this.#cache, player);
   }
 
   /**
@@ -264,11 +263,10 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
     if (this.unusable) throw new Error("Queue is (or being) destroyed");
     if (target === "local") {
       const player = await this.rest.fetchPlayer(this.guildId);
-      Object.assign(this.#player, player);
+      Object.assign(this.#cache, player);
       return;
     }
     if (target !== "remote") throw new Error("Target must be 'local' or 'remote'");
-    const player = this.#player;
     const request: PlayerUpdateRequestBody = {
       voice: {
         channelId: this.voice.channelId,
@@ -276,13 +274,13 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
         sessionId: this.voice.sessionId,
         token: this.voice.token,
       },
-      filters: player.filters,
-      paused: player.paused,
-      volume: player.volume,
+      filters: this.#cache.filters,
+      paused: this.#cache.paused,
+      volume: this.#cache.volume,
     };
-    if (player.track != null) {
-      request.track = { encoded: player.track.encoded, userData: player.track.userData };
-      request.position = player.state.position;
+    if (this.#cache.track != null) {
+      request.track = { encoded: this.#cache.track.encoded, userData: this.#cache.track.userData };
+      request.position = this.#cache.state.position;
     }
     return this.#update(request);
   }
@@ -292,132 +290,174 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
    * @param query Query or URL
    * @param prefix Query prefix
    */
-  async search(query: string, prefix = this.player.options.queryPrefix) {
-    return this.player.search(query, { prefix, node: this.node.name });
+  async search(query: string, prefix = this.#player.options.queryPrefix) {
+    return this.#player.search(query, { prefix, node: this.node.name });
+  }
+
+  #addTrack(track: Track, userData?: JsonObject) {
+    if (userData !== undefined) Object.assign(track.userData, userData);
+    if (this.#current === null) this.#current = track;
+    else this.#upcoming.push(track);
   }
 
   /**
    * Add a track, list of tracks, or playlist to the queue
    * @param source track, list of tracks, or playlist
-   * @param userData Object to shallow merge with track user data
+   * @param userData Object shallow-merged into the user data of each track from the source
    */
-  add<UserData extends JsonObject = CommonUserData>(source: Track | Track[] | Playlist, userData?: UserData) {
-    if (source instanceof Track) {
-      Object.assign(source.userData, userData);
-      this.#tracks.push(source);
-    } else if (source instanceof Playlist) {
-      for (const track of source.tracks) {
-        Object.assign(track.userData, userData);
-        this.#tracks.push(track);
-      }
-    } else if (isArray(source, (t) => t instanceof Track)) {
-      for (const track of source) {
-        Object.assign(track.userData, userData);
-        this.#tracks.push(track);
-      }
-    } else throw new Error("Source must be a track, playlist, or array of tracks");
+  add<UserData extends JsonObject = CommonUserData>(source: PlayableSource, userData?: UserData) {
+    if (source instanceof Track) this.#addTrack(source, userData);
+    else if (source instanceof Playlist) for (const track of source.tracks) this.#addTrack(track, userData);
+    else if (isArray(source, (t) => t instanceof Track)) for (const track of source) this.#addTrack(track, userData);
+    else throw new Error("Source must be a track, playlist, or array of tracks");
     return this;
   }
 
   /**
    * Add related tracks to the queue
-   * @param refTrack Track to refer (`null` or `undefined` for default)
-   * @param userData Object to shallow merge with track user data
+   * @param source Track to refer (`null` or `undefined` for default)
+   * @param userData Object shallow-merged into the user data of each related track
    */
-  async addRelated<UserData extends JsonObject = CommonUserData>(refTrack?: Track | null, userData?: UserData) {
-    refTrack ??= this.track ?? this.previousTrack!;
-    if (!refTrack) throw new Error("The queue is empty and there is no track to refer");
-    const relatedTracks = await this.player.options.fetchRelatedTracks(this, refTrack);
-    this.add(relatedTracks, userData);
-    return relatedTracks;
+  async addRelated<UserData extends JsonObject = CommonUserData>(source?: Track | null, userData?: UserData) {
+    source ??= this.#current ?? this.#history[this.#history.length - 1] ?? this.#upcoming[this.#upcoming.length - 1];
+    if (!source) throw new Error("Queue is empty, no source track to refer");
+    const tracks = await this.#player.options.fetchRelatedTracks(this, source);
+    this.add(tracks, userData);
+    return tracks;
+  }
+
+  /**
+   * Shuffle upcoming tracks
+   */
+  shuffle() {
+    const tracks = this.#upcoming;
+    if (tracks.length < 2) return this;
+    for (let i = 0; i < tracks.length; i++) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [tracks[i], tracks[j]] = [tracks[j]!, tracks[i]!];
+    }
+    return this;
   }
 
   /**
    * Remove a specific track from the queue
-   * @param index zero-based position of the track
+   * @param index Queue index (`0` current, `> 0` upcoming, `< 0` history)
    */
   remove(index: number): Track | undefined;
   /**
    * Remove multiple tracks from the queue
-   * @param indices zero-based positions of the tracks to remove
+   * @param indices Array of queue index (`0` current, `> 0` upcoming, `< 0` history)
    */
   remove(indices: number[]): Track[];
   remove(input: number | number[]) {
     if (isNumber(input, "integer")) {
-      if (input === 0 && !this.stopped) return;
-      if (input < 0) return this.#previousTracks.splice(input, 1)[0];
-      return this.#tracks.splice(input, 1)[0];
-    }
-    if (isArray(input, (i) => isNumber(i, "integer"))) {
-      if (input.length === 0) return [];
-      const tracks: Track[] = [];
-      for (
-        let indices = input.toSorted((a, b) => a - b), index = indices[0]!, deletions = 0, i = 0;
-        i < indices.length;
-        index = indices[++i]! - deletions
-      ) {
-        if (index === 0 && !this.stopped) continue;
-        if (index < 0) tracks.push(...this.#previousTracks.splice(index, 1));
-        else if (index < this.#tracks.length) (tracks.push(...this.#tracks.splice(index, 1)), deletions++);
+      if (input === 0) {
+        if (this.#current === null || !this.stopped) return;
+        const track = this.#current;
+        this.#current = null;
+        return track;
       }
-      return tracks;
+      return (input < 0 ? this.#history : this.#upcoming).splice(input < 0 ? input : input - 1, 1)[0];
     }
-    throw new Error("Input must be a index or array of indices");
+    if (!isArray(input, (i) => isNumber(i, "integer"))) throw new Error("Input must be a index or array of indices");
+    const tracks: Track[] = [];
+    let deletions = 0;
+    for (const i of [...new Set(input)].sort((a, b) => a - b)) {
+      const index = i < 0 ? i : i - deletions;
+      if (index === 0) {
+        if (this.#current !== null && this.stopped) {
+          tracks.push(this.#current);
+          this.#current = null;
+        }
+        continue;
+      }
+      const [track] = (index < 0 ? this.#history : this.#upcoming).splice(index < 0 ? index : index - 1, 1);
+      if (!track) continue;
+      tracks.push(track);
+      if (index > 0) deletions++;
+    }
+    return tracks;
   }
 
   /**
-   * Remove tracks by group (all if none specified)
-   * @param group `current` for current tracks, `previous` for previous tracks
-   * @remarks Current track is only removed if its stopped
+   * Clear tracks from the queue
+   * @param group `history` or `upcoming` (both if none specified)
    */
-  clear(group?: "current" | "previous") {
+  clear(group?: "history" | "upcoming") {
     switch (group) {
-      case "current":
-        if (!this.finished) this.#tracks.length = this.stopped ? 0 : 1;
+      case "history":
+        this.#history.length = 0;
         break;
-      case "previous":
-        this.#previousTracks.length = 0;
+      case "upcoming":
+        this.#upcoming.length = 0;
         break;
       default:
-        if (!this.finished) this.#tracks.length = this.stopped ? 0 : 1;
-        this.#previousTracks.length = 0;
+        this.#history.length = 0;
+        this.#upcoming.length = 0;
     }
   }
 
   /**
-   * Jump to a specific track in queue
-   * @param index zero-based position of the track in queue
-   * @remarks This will absolutely play and trigger corresponding track events
+   * Play a track from the queue or load an explicit track
+   * @param target Queue index (`0` current, `> 0` upcoming, `< 0` history) or a track to load
+   * @param options Play options
    */
-  async jump(index: number) {
-    if (this.empty) throw new Error("The queue is empty at the moment");
-    if (!isNumber(index, "integer")) throw new Error("Index must be a integer");
-    const track = index < 0 ? this.#previousTracks[this.#previousTracks.length + index] : this.#tracks[index];
-    if (!track) throw new Error("Specified index is out of range");
-    if (index < 0) this.#tracks.unshift(...this.#previousTracks.splice(index));
-    else this.#previousTracks.push(...this.#tracks.splice(0, index));
-    await this.#update({
-      paused: false,
-      track: { encoded: track.encoded, userData: track.userData },
-    });
-    return track;
+  async play<UserData extends JsonObject = CommonUserData>(
+    target: PlayTarget,
+    options: QueuePlayOptions<UserData> = {}
+  ) {
+    if (options.noReplace && this.#cache.track != null) return null;
+
+    if (target instanceof Track) {
+      this.#current = target;
+    } else {
+      if (!isNumber(target, "integer")) throw new Error("Target must be a queue index or a track");
+      if (this.empty) throw new Error("The queue is empty at the moment");
+
+      if (target > 0) {
+        if (--target >= this.#upcoming.length) throw new Error("Index out of range");
+        if (this.#current !== null) this.#history.push(this.#current);
+        if (target !== 0) this.#history.push(...this.#upcoming.splice(0, target));
+        this.#current = this.#upcoming.shift() ?? null;
+      } else if (target < 0) {
+        if (-target > this.#history.length) throw new Error("Index out of range");
+        if (this.#current !== null) this.#upcoming.unshift(this.#current);
+        if (target !== -1) this.#upcoming.unshift(...this.#history.splice(target + 1));
+        this.#current = this.#history.pop() ?? null;
+      }
+    }
+
+    if (this.#current === null) throw new Error("There is no current track");
+    if (options.userData !== undefined) Object.assign(this.#current.userData, options.userData);
+
+    const body: PlayerUpdateRequestBody = {
+      track: { encoded: this.#current.encoded, userData: this.#current.userData },
+      ...(options.startTime === undefined ? {} : { position: options.startTime }),
+      ...(options.endTime === undefined ? {} : { endTime: options.endTime }),
+    };
+
+    await this.#update(body, options.noReplace ? { noReplace: true } : undefined);
+    return this.#current;
   }
 
   /**
    * Pause the lavalink player
+   * @returns The paused track, `null` otherwise
    */
   async pause() {
     await this.#update({ paused: true });
-    return this.#player.paused;
+    return this.paused ? this.#current : null;
   }
 
   /**
-   * Resume any stopped track, unpause lavalink player otherwise
+   * Resume the current track if paused/stopped, play the upcoming track if available while current is not otherwise
+   * @returns The playing track, `null` otherwise
    */
   async resume() {
-    if (this.stopped) await this.jump(0);
-    else await this.#update({ paused: false });
-    return !this.#player.paused;
+    if (this.stopped) return this.play(0);
+    if (this.#current === null && this.hasNext) return this.play(1);
+    await this.#update({ paused: false });
+    return this.playing ? this.#current : null;
   }
 
   /**
@@ -425,56 +465,16 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
    * @param ms Position in milliseconds
    */
   async seek(ms: number) {
-    if (this.track === null) throw new Error("No track's playing at the moment");
-    if (!this.track.isSeekable) throw new Error("Current track is not seekable");
+    if (this.#current === null) throw new Error("No track is currently playing");
+    if (!this.#current.isSeekable) throw new Error("Current track is not seekable");
     if (!isNumber(ms, "whole")) throw new Error("Seek time must be a whole number");
-    if (ms > this.track.duration) throw new Error("Specified time to seek is out of range");
+    if (ms > this.#current.duration) throw new Error("Specified time to seek is out of range");
     const _body: PlayerUpdateRequestBody = { paused: false, position: ms };
-    if (this.#player.track?.info.identifier !== this.track.id) {
-      _body.track = { encoded: this.track.encoded, userData: this.track.userData };
+    if (this.#cache.track?.info.identifier !== this.#current.id) {
+      _body.track = { encoded: this.#current.encoded, userData: this.#current.userData };
     }
     await this.#update(_body);
-    return this.#player.state.position;
-  }
-
-  /**
-   * Play the next track in queue
-   * @returns The next track, `null` otherwise
-   */
-  async next() {
-    if (this.hasNext) return this.jump(1);
-    if (this.hasPrevious && this.#repeatMode === "queue") {
-      this.#tracks.push(this.#previousTracks.shift()!);
-      return this.jump(this.hasNext ? 1 : 0);
-    }
-    if (!this.empty && this.#autoplay) {
-      const related = await this.addRelated();
-      if (related.length > 0) return this.jump(this.length - related.length);
-    }
-    return null;
-  }
-
-  /**
-   * Play the previous track in queue
-   * @returns The previous track, `null` otherwise
-   */
-  async previous() {
-    if (this.hasPrevious) return this.jump(-1);
-    return null;
-  }
-
-  /**
-   * Shuffle tracks in queue
-   * @param includePrevious Whether to move previous tracks to current
-   */
-  shuffle(includePrevious = false) {
-    if (includePrevious === true) this.#tracks.push(...this.#previousTracks.splice(0));
-    if (this.#tracks.length < 3) return this;
-    for (let arr = this.#tracks, i = arr.length - 1, j: number; i > 1; --i) {
-      j = Math.floor(Math.random() * i) + 1;
-      [arr[i], arr[j]] = [arr[j]!, arr[i]!];
-    }
-    return this;
+    return this.#cache.state.position;
   }
 
   /**
@@ -485,7 +485,36 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
     if (!isNumber(volume, "whole")) throw new Error("Volume must be a whole number");
     if (volume > 1000) throw new Error("Volume cannot be more than 1000");
     await this.#update({ volume });
-    return this.#player.volume;
+    return this.#cache.volume;
+  }
+
+  /**
+   * Play the next track in queue
+   * @returns The next track, `null` otherwise
+   */
+  async next() {
+    if (this.hasNext) return this.play(1);
+    if (this.#repeatMode === "queue" && this.hasPrevious) {
+      this.#upcoming.push(this.#history.shift()!);
+      return this.play(1);
+    }
+    if (this.#autoplay && !this.empty) {
+      const _current = this.#current === null;
+      const _related = (await this.addRelated()).length;
+      if (_related === 0) return null;
+      if (_current) return this.play(0);
+      return this.play(this.#upcoming.length - _related + 1);
+    }
+    return null;
+  }
+
+  /**
+   * Play the previous track in queue
+   * @returns The previous track, `null` otherwise
+   */
+  async previous() {
+    if (this.hasPrevious) return this.play(-1);
+    return null;
   }
 
   /**
@@ -521,6 +550,6 @@ export class Queue<Context extends Record<string, unknown> = QueueContext> {
    */
   async destroy(reason?: string) {
     if (this.destroyed) return;
-    return this.player.queues.destroy(this.guildId, reason);
+    return this.#player.queues.destroy(this.guildId, reason);
   }
 }
