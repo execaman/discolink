@@ -1,5 +1,40 @@
 # Changelog
 
+## [7.0.0](https://github.com/execaman/discolink/compare/v6.3.0...v7.0.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **VoiceManager:** replace voice internals with internal queue hooks
+* **Queue:** replace 'jump' with 'play'
+* **Queue:** replace 'previousTracks' and 'tracks' with 'history' and 'upcoming'
+
+### Features
+
+* **Player:** add 'add' and 'addRelated' methods ([5826a13](https://github.com/execaman/discolink/commit/5826a13b685deeab7f6796d0cfc29744657ab3c4))
+* **Player:** add 'jump' method for queue index navigation ([5826a13](https://github.com/execaman/discolink/commit/5826a13b685deeab7f6796d0cfc29744657ab3c4))
+* **Player:** add 'remove' and 'clearQueue' methods ([5826a13](https://github.com/execaman/discolink/commit/5826a13b685deeab7f6796d0cfc29744657ab3c4))
+* **PlayerOptions:** add 'remoteSyncDelay' and 'relocationDelay' options ([36edb6b](https://github.com/execaman/discolink/commit/36edb6b64e2210e72621c4d3745fbf23effd93dd))
+* **PlayerOptions:** add 'useSameNode' option ([36edb6b](https://github.com/execaman/discolink/commit/36edb6b64e2210e72621c4d3745fbf23effd93dd))
+* **Queue:** add 'startTime', 'endTime', and 'noReplace' options to 'play' ([ca76b3a](https://github.com/execaman/discolink/commit/ca76b3a9f37ebc0e2065caf466a1f135d0beaadd))
+* **Track:** add 'position' and 'formattedPosition' properties ([ca76b3a](https://github.com/execaman/discolink/commit/ca76b3a9f37ebc0e2065caf466a1f135d0beaadd))
+
+
+### Bug Fixes
+
+* **Player:** apply play options when starting a stopped queue ([5826a13](https://github.com/execaman/discolink/commit/5826a13b685deeab7f6796d0cfc29744657ab3c4))
+* **Player:** preserve existing queue context on 'play' ([5826a13](https://github.com/execaman/discolink/commit/5826a13b685deeab7f6796d0cfc29744657ab3c4))
+* **Queue:** handle queue repeat and autoplay after track end ([ca76b3a](https://github.com/execaman/discolink/commit/ca76b3a9f37ebc0e2065caf466a1f135d0beaadd))
+* **Queue:** preserve upcoming positions when removing current track ([ca76b3a](https://github.com/execaman/discolink/commit/ca76b3a9f37ebc0e2065caf466a1f135d0beaadd))
+* **VoiceManager:** serialize voice updates per guild ([918ddbd](https://github.com/execaman/discolink/commit/918ddbd9e79688f0336f636d41323ffc34e5c11c))
+
+
+### Code Refactoring
+
+* **Queue:** replace 'jump' with 'play' ([ca76b3a](https://github.com/execaman/discolink/commit/ca76b3a9f37ebc0e2065caf466a1f135d0beaadd))
+* **Queue:** replace 'previousTracks' and 'tracks' with 'history' and 'upcoming' ([ca76b3a](https://github.com/execaman/discolink/commit/ca76b3a9f37ebc0e2065caf466a1f135d0beaadd))
+* **VoiceManager:** replace voice internals with internal queue hooks ([918ddbd](https://github.com/execaman/discolink/commit/918ddbd9e79688f0336f636d41323ffc34e5c11c))
+
 ## [6.3.0](https://github.com/execaman/discolink/compare/v6.2.1...v6.3.0) (2026-12-25)
 
 
