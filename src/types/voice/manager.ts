@@ -1,5 +1,4 @@
 import type { CreateQueueOptions, NonNullableProp, WebSocketClosedEventPayload } from "@/types";
-import type { VoiceState } from "@/voice";
 
 /**
  * https://discord.com/developers/docs/topics/opcodes-and-status-codes#voice-voice-close-event-codes
@@ -88,7 +87,6 @@ export const enum VoiceCloseCodes {
 
 /**
  * Client-side voice state
- * @internal
  */
 export interface BotVoiceState
   extends
@@ -97,32 +95,6 @@ export interface BotVoiceState
   in_channel: boolean;
   reconnecting: boolean;
   region_id: string;
-}
-
-/**
- * Join request for a voice connection
- * @internal
- */
-export interface JoinRequest extends PromiseWithResolvers<VoiceState> {
-  voiceId: string;
-}
-
-/**
- * Voice updates received from Discord
- * @internal
- */
-export interface VoiceUpdatePayloads {
-  state?: VoiceStateUpdatePayload["d"];
-  server?: VoiceServerUpdatePayload["d"];
-}
-
-/**
- * Resolver for awaiting voice updates
- * @internal
- */
-export interface VoiceUpdateResolver extends PromiseWithResolvers<VoiceUpdatePayloads> {
-  timeout: NodeJS.Timeout;
-  updates: VoiceUpdatePayloads;
 }
 
 /**
@@ -141,7 +113,6 @@ export interface VoiceDisconnectDetails extends WebSocketClosedEventPayload {
 
 /**
  * Common info in Discord's 'dispatch' payload type
- * @internal
  */
 export interface CommonDispatchPayloadInfo {
   op: 0;
@@ -150,7 +121,6 @@ export interface CommonDispatchPayloadInfo {
 
 /**
  * Discord bot ready payload (partial, essential only)
- * @internal
  */
 export interface BotReadyPayload extends CommonDispatchPayloadInfo {
   t: "READY";
@@ -163,7 +133,6 @@ export interface BotReadyPayload extends CommonDispatchPayloadInfo {
 
 /**
  * Discord voice state update payload
- * @internal
  */
 export interface VoiceStateUpdatePayload extends CommonDispatchPayloadInfo {
   t: "VOICE_STATE_UPDATE";
@@ -182,7 +151,6 @@ export interface VoiceStateUpdatePayload extends CommonDispatchPayloadInfo {
 
 /**
  * Discord voice server update payload
- * @internal
  */
 export interface VoiceServerUpdatePayload extends CommonDispatchPayloadInfo {
   t: "VOICE_SERVER_UPDATE";
