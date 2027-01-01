@@ -12,6 +12,7 @@ import type {
   PlayerState,
   QueueContext,
   QueueEndReason,
+  QueuePlayOptions,
   RelocateReport,
   RequiredProp,
   SyncReport,
@@ -190,6 +191,13 @@ export interface PlayerOptions<Plugins extends PlayerPlugin[] = PlayerPlugin[]> 
   queryPrefix?: string;
 
   /**
+   * Whether to use the same node as search for queue creation when `node` is not specified.
+   * @remarks Disable in identical node setups for better queue distribution and faster voice region stats.
+   * @default true
+   */
+  useSameNode?: boolean;
+
+  /**
    * Weight [0, 1] for penalizing nulled over deficit frames in streaming score.
    * @default 0.7
    */
@@ -228,6 +236,18 @@ export interface PlayerOptions<Plugins extends PlayerPlugin[] = PlayerPlugin[]> 
    * @default true
    */
   relocateQueues?: boolean;
+
+  /**
+   * Delay in milliseconds between requests of a sync (`remote`) operation
+   * @default 2_000
+   */
+  remoteSyncDelay?: number;
+
+  /**
+   * Delay in milliseconds between requests of a relocate operation
+   * @default 2_000
+   */
+  relocationDelay?: number;
 
   /**
    * Forward voice state updates to your bot's gateway connection
@@ -275,7 +295,10 @@ export interface PlayOptions<
   Context extends Record<string, unknown> = QueueContext,
   UserData extends JsonObject = CommonUserData,
 >
-  extends SearchOptions, CreateQueueOptions<Context> {
+  extends SearchOptions, CreateQueueOptions<Context>, Pick<PlayerOptions, "useSameNode">, QueuePlayOptions<UserData> {
+  /**
+   * Object shallow-merged into the user data of all tracks resolved from the source.
+   */
   userData?: UserData;
 }
 

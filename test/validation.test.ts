@@ -102,16 +102,15 @@ describe("Functions (validation)", () => {
   });
 
   describe("isRestError", () => {
-    const error: RESTError = {
+    const error = Object.assign(new Error("test"), {
       name: "Error [REST]",
-      message: "test",
       node: "test",
       error: "test",
       path: "/test",
       status: 400,
       timestamp: Date.now(),
       trace: "test",
-    };
+    }) satisfies RESTError;
 
     it("returns true for REST errors", () => {
       expect(val.isRestError(error)).toBe(true);
@@ -119,14 +118,14 @@ describe("Functions (validation)", () => {
 
     it("returns false for invalid inputs", () => {
       expect(val.isRestError(null)).toBe(false);
-      expect(val.isRestError({ ...error, name: 1 })).toBe(false);
-      expect(val.isRestError({ ...error, message: 1 })).toBe(false);
-      expect(val.isRestError({ ...error, node: 1 })).toBe(false);
-      expect(val.isRestError({ ...error, error: 1 })).toBe(false);
-      expect(val.isRestError({ ...error, path: 1 })).toBe(false);
-      expect(val.isRestError({ ...error, status: "400" })).toBe(false);
-      expect(val.isRestError({ ...error, timestamp: "100" })).toBe(false);
-      expect(val.isRestError({ ...error, trace: 1 })).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { name: 1 }))).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { message: 1 }))).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { node: 1 }))).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { error: 1 }))).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { path: 1 }))).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { status: "400" }))).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { timestamp: "100" }))).toBe(false);
+      expect(val.isRestError(Object.assign(new Error("test"), error, { trace: 1 }))).toBe(false);
     });
   });
 });

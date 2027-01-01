@@ -47,7 +47,7 @@ export const isRecord = <T extends Record<any, any>>(input: unknown, check?: "no
 /**
  * Check if input is an array
  * @param input value
- * @param check `non-empty`, `function` (same as {@linkcode Array.prototype.every})
+ * @param check `non-empty` (at least one element), `predicate` (for {@linkcode Array.prototype.every})
  * @returns `true` if the input passed, `false` otherwise
  */
 export const isArray = <T extends any[]>(
@@ -76,10 +76,10 @@ export const isPlugin = <T extends PlayerPlugin>(input: unknown): input is T => 
 /**
  * Check if input is a REST error object
  * @param input value
- * @returns `true` if input is a REST error object, `false` otherwise
+ * @returns `true` if input is a REST error, `false` otherwise
  */
 export const isRestError = (input: unknown): input is RESTError => {
-  if (!input || typeof input !== "object") return false;
+  if (!Error.isError(input)) return false;
   if ("node" in input && typeof input.node !== "string") return false;
   if ("trace" in input && typeof input.trace !== "string") return false;
   if (!("name" in input && typeof input.name === "string")) return false;

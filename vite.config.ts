@@ -61,7 +61,7 @@ export default defineConfig({
   pack: {
     define: clientInfo,
     dts: true,
-    exports: false,
+    exports: true,
     treeshake: true,
     nodeProtocol: true,
     fixedExtension: false,

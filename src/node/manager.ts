@@ -1,6 +1,6 @@
-import { OnEventUpdateSymbol, OnStateUpdateSymbol } from "@/constants/symbols";
 import { noop } from "@/functions";
 import { Node } from "@/node";
+import { QueueManager } from "@/queue";
 import { OPType } from "@/types";
 
 import type { Player } from "@/main";
@@ -18,15 +18,14 @@ import type {
  * Utility class for managing nodes
  */
 export class NodeManager implements Partial<Map<string, Node>> {
+  #player: Player;
   #nodes = new Map<string, Node>();
 
   readonly info = new Map<string, LavalinkInfo>();
   readonly metrics = new Map<string, NodeMetrics>();
 
-  readonly player: Player;
-
   constructor(player: Player) {
-    if (player.nodes === undefined) this.player = player;
+    if (player.nodes === undefined) this.#player = player;
     else throw new Error("Manager already exists for this Player");
 
     const immutable: PropertyDescriptor = {
@@ -37,8 +36,11 @@ export class NodeManager implements Partial<Map<string, Node>> {
     Object.defineProperties(this, {
       info: immutable,
       metrics: immutable,
-      player: { ...immutable, enumerable: false },
     } satisfies { [K in keyof NodeManager]?: PropertyDescriptor });
+  }
+
+  get player() {
+    return this.#player;
   }
 
   get size() {
@@ -87,9 +89,9 @@ export class NodeManager implements Partial<Map<string, Node>> {
    * @param options Options for creating the node
    */
   create(options: CreateNodeOptions) {
-    if (this.player.clientId === null) throw new Error("Player has not been initialized");
+    if (this.#player.clientId === null) throw new Error("Player has not been initialized");
     if (this.#nodes.has(options.name)) throw new Error(`Node '${options.name}' already exists`);
-    const node = new Node({ ...options, clientId: this.player.clientId });
+    const node = new Node({ ...options, clientId: this.#player.clientId });
     node.setMaxListeners(1);
     this.#attachListeners(node);
     this.#nodes.set(node.name, node);
@@ -105,11 +107,11 @@ export class NodeManager implements Partial<Map<string, Node>> {
     const node = this.#nodes.get(name);
     if (!node) return false;
     if (!node.disconnected) throw new Error(`Node '${name}' not disconnected`);
-    if (this.player.queues.values().some((q) => q.node.name === name)) {
+    if (this.#player.queues.values().some((q) => q.node.name === name)) {
       throw new Error(`Node '${name}' is still assigned to one or more queues`);
     }
     this.#detachListeners(node);
-    this.player.voices.regions.forEach((r) => r.forgetNode(name));
+    this.#player.voices.regions.forEach((r) => r.forgetNode(name));
     this.info.delete(name);
     this.metrics.delete(name);
     this.#nodes.delete(name);
@@ -237,7 +239,7 @@ export class NodeManager implements Partial<Map<string, Node>> {
     const expected = frames.sent + frames.nulled + frames.deficit;
     const lossRate = Math.min(1, frames.nulled / expected);
     const failRate = Math.min(1, Math.max(0, frames.deficit) / expected);
-    const nPenalty = Math.min(1, Math.max(0, this.player.options.nodePenalty));
+    const nPenalty = Math.min(1, Math.max(0, this.#player.options.nodePenalty));
     return 1 - lossRate * nPenalty - failRate * (1 - nPenalty);
   }
 
@@ -260,15 +262,15 @@ export class NodeManager implements Partial<Map<string, Node>> {
   #onConnect: (...args: NodeEventMap["connect"]) => void = (reconnects, name) => {
     const node = this.#nodes.get(name);
     if (!node) return;
-    this.player.emit("nodeConnect", node, reconnects);
+    this.#player.emit("nodeConnect", node, reconnects);
   };
 
   #onReady: (...args: NodeEventMap["ready"]) => void = (resumed, sessionId, name) => {
     const node = this.#nodes.get(name);
     if (!node) return;
-    if (!resumed && this.player.options.autoSync) this.player.queues.sync(name, "remote");
-    if (!this.info.has(name) && this.player.options.autoFetchInfo) this.fetchInfo(name).catch(noop);
-    this.player.emit("nodeReady", node, resumed, sessionId);
+    if (!resumed && this.#player.options.autoSync) this.#player.queues.sync(name, "remote");
+    if (!this.info.has(name) && this.#player.options.autoFetchInfo) this.fetchInfo(name).catch(noop);
+    this.#player.emit("nodeReady", node, resumed, sessionId);
   };
 
   #onDispatch: (...args: NodeEventMap["dispatch"]) => void = (payload, name) => {
@@ -276,39 +278,39 @@ export class NodeManager implements Partial<Map<string, Node>> {
     if (!node) return;
     switch (payload.op) {
       case OPType.Event:
-        this.player.queues[OnEventUpdateSymbol](payload);
+        QueueManager._onEventUpdate(this.#player.queues, payload);
         break;
       case OPType.PlayerUpdate:
-        this.player.queues[OnStateUpdateSymbol](payload);
+        QueueManager._onStateUpdate(this.#player.queues, payload);
         break;
       case OPType.Stats:
         this.#updateMetrics(name, payload);
         break;
     }
-    this.player.emit("nodeDispatch", node, payload);
+    this.#player.emit("nodeDispatch", node, payload);
   };
 
   #onError: (...args: NodeEventMap["error"]) => void = (err, name) => {
     const node = this.#nodes.get(name);
     if (!node) return;
-    this.player.emit("nodeError", node, err);
+    this.#player.emit("nodeError", node, err);
   };
 
   #onClose: (...args: NodeEventMap["close"]) => void = (code, reason, name) => {
     const node = this.#nodes.get(name);
     if (!node) return;
     this.metrics.delete(name);
-    if (this.player.options.relocateQueues) this.player.queues.relocate(name);
-    this.player.emit("nodeClose", node, code, reason);
+    if (this.#player.options.relocateQueues) this.#player.queues.relocate(name);
+    this.#player.emit("nodeClose", node, code, reason);
   };
 
   #onDisconnect: (...args: NodeEventMap["disconnect"]) => void = (code, reason, byLocal, name) => {
     const node = this.#nodes.get(name);
     if (!node) return;
     this.metrics.delete(name);
-    this.player.voices.regions.forEach((r) => r.forgetNode(name));
-    if (this.player.options.relocateQueues) this.player.queues.relocate(name);
-    this.player.emit("nodeDisconnect", node, code, reason, byLocal);
+    this.#player.voices.regions.forEach((r) => r.forgetNode(name));
+    if (this.#player.options.relocateQueues) this.#player.queues.relocate(name);
+    this.#player.emit("nodeDisconnect", node, code, reason, byLocal);
   };
 
   #attachListeners(node: Node) {
