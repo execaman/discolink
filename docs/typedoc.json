@@ -18,6 +18,7 @@
   ],
   "sort": ["enum-member-source-order"],
   "projectDocuments": ["../CHANGELOG.md"],
+  "excludeInternal": true,
   "excludeExternals": true,
   "themeColor": "#9e6a03",
   "out": "./dist/api",

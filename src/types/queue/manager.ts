@@ -1,4 +1,4 @@
-import type { PlayerUpdateRequestBody, QueueContext } from "@/types";
+import type { APIPlayer, PlayerUpdateRequestBody, QueueContext } from "@/types";
 
 /**
  * Reasons for queue finish
@@ -34,11 +34,6 @@ export interface CreateQueueOptions<Context extends Record<string, unknown> = Qu
 }
 
 /**
- * Target of a sync operation
- */
-export type SyncTarget = "local" | "remote";
-
-/**
  * Outcome of a sync or relocate operation
  */
 export type OperationStatus = "complete" | "partial" | "failed" | "noop";
@@ -48,10 +43,7 @@ export type OperationStatus = "complete" | "partial" | "failed" | "noop";
  */
 export type RelocateSkipReason = "unusable" | "reconnecting" | "changingNode" | "noTargets";
 
-/**
- * Summary of a sync operation
- */
-export interface SyncReport {
+export interface BaseSyncReport {
   /**
    * Name of the node
    */
@@ -60,7 +52,7 @@ export interface SyncReport {
   /**
    * Target of the operation
    */
-  target: SyncTarget;
+  target: string;
 
   /**
    * Outcome of the operation
@@ -71,17 +63,41 @@ export interface SyncReport {
    * Ids of guilds that were synced
    */
   synced: string[];
+}
+
+/**
+ * Summary of a local sync operation
+ */
+export interface LocalSyncReport extends BaseSyncReport {
+  target: "local";
+
+  /**
+   * Raw players of guilds whose cache was not found
+   */
+  missed: APIPlayer[];
+}
+
+/**
+ * Summary of a remote sync operation
+ */
+export interface RemoteSyncReport extends BaseSyncReport {
+  target: "remote";
 
   /**
    * Ids of guilds that failed to sync, with errors
    */
   failed: { guildId: string; error: Error }[];
-
-  /**
-   * Present when target is `local` and fetching players failed
-   */
-  error?: Error;
 }
+
+/**
+ * Summary of a sync operation
+ */
+export type SyncReport = LocalSyncReport | RemoteSyncReport;
+
+/**
+ * Target of a sync operation
+ */
+export type SyncTarget = SyncReport["target"];
 
 /**
  * Summary of a relocate operation

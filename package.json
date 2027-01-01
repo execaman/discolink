@@ -3,21 +3,18 @@
   "name": "discolink",
   "type": "module",
   "version": "6.3.0",
-  "description": "A Lavalink client for Discord bots in TypeScript",
+  "description": "A client library for audio servers implementing the Lavalink API",
   "sideEffects": false,
   "exports": {
-    "import": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
     },
-    "require": {
-      "types": "./dist/index.d.cts",
-      "default": "./dist/index.cjs"
-    }
+    "./package.json": "./package.json"
   },
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "types": "./dist/index.d.cts",
   "author": "Aman (https://github.com/execaman)",
   "funding": "https://github.com/sponsors/execaman",
   "repository": {
@@ -56,7 +53,7 @@
     "prepare": "husky"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24.3.0"
   },
   "dependencies": {
     "ws": "^8.21.3"

@@ -6,6 +6,7 @@ declare const $clientHomepage: string;
 
 /**
  * Default REST constructor options
+ * @remarks A sealed object, options can be updated but not added/removed
  */
 export const DefaultRestOptions = Object.seal({
   version: 4,
@@ -16,6 +17,7 @@ export const DefaultRestOptions = Object.seal({
 
 /**
  * Default Node constructor options
+ * @remarks A sealed object, options can be updated but not added/removed
  */
 export const DefaultNodeOptions = Object.seal({
   statsInterval: 60_000,
@@ -27,18 +29,22 @@ export const DefaultNodeOptions = Object.seal({
 
 /**
  * Default Player constructor options
+ * @remarks A sealed object, options can be updated but not added/removed
  */
 export const DefaultPlayerOptions = Object.seal({
   autoInit: true,
   autoSync: true,
   autoFetchInfo: true,
   queryPrefix: "ytsearch",
+  useSameNode: true,
   nodePenalty: 0.7,
   voicePenalty: 0,
   regionWindow: 300_000,
   voiceTimeout: 10_000,
   voiceReconnect: true,
   relocateQueues: true,
+  remoteSyncDelay: 2_000,
+  relocationDelay: 2_000,
   async fetchRelatedTracks() {
     return [];
   },

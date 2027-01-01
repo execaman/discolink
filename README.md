@@ -10,9 +10,9 @@
 
 </div>
 
-## 🎵 Introduction
+## 📝 Summary
 
-The goal of this library is to abstract away obvious steps involved in the process of acting as an intermediary between a [Discord bot](https://discord.com/developers/docs/events/gateway) and [Lavalink](https://lavalink.dev/api) to provide a simple and intuitive interface to work with.
+Discolink is a minimalist client for the [Lavalink](https://lavalink.dev/api) API, built to avoid issues common in many widely used clients, such as fragile state management, internal race conditions, and unnecessary layers of abstraction.
 
 ## 🛠️ Requirements
 
