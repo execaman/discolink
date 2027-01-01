@@ -16,7 +16,7 @@ Discolink is a minimalist client for the [Lavalink](https://lavalink.dev/api) AP
 
 ## 🛠️ Requirements
 
-Built for [Node.js](https://nodejs.org) v22+ — [Bun](https://bun.com) v1+ may also work. Pairs with any [Discord gateway client](https://docs.discord.com/developers/events/gateway) capable of sending and receiving raw payloads — no lock-in to a specific library.
+Built for [Node.js](https://nodejs.org) v24.3.0 or above. Pairs with any Discord gateway client capable of sending and receiving raw payloads with no lock-in to a specific library.
 
 ## ⚖️ Standards & License
 
