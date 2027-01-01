@@ -29,6 +29,9 @@ Player
 | `voiceTimeout`       | `10_000`     | Milliseconds to wait for Discord voice gateway events before timing out                |
 | `voiceReconnect`     | `true`       | Auto-reconnect on recoverable voice close codes (4004, 4006, 4011)                     |
 | `relocateQueues`     | `true`       | Migrate queues to another node when their node closes or disconnects                   |
+| `useSameNode`        | `true`       | Reuse the node that resolved a search result for subsequent play calls                 |
+| `remoteSyncDelay`    | `2_000`      | Delay in ms between each queue sync during `sync(node, 'remote')`                      |
+| `relocationDelay`    | `2_000`      | Delay in ms between each queue relocation when a node goes down                        |
 | `fetchRelatedTracks` | returns `[]` | Called by autoplay when the queue empties — return `Track[]` to continue, `[]` to stop |
 | `plugins`            | `[]`         | Plugins to initialize after nodes are created but before they connect                  |
 
@@ -108,6 +111,36 @@ player.getQueue(guildId, true); // Queue — throws if no queue exists for the g
 ```
 
 These are populated automatically — `info` on `nodeReady`, `metrics` on every stats dispatch.
+
+## High-level queue control
+
+Player exposes guild-scoped proxies for common queue operations. Each requires a `guildId` and throws if no queue exists for the guild:
+
+```ts
+// Add tracks — shallow-merges userData into each track
+player.add(guildId, track);
+player.add(guildId, [track1, track2], { requestedBy: userId });
+
+// Seed related tracks manually (autoplay without enabling it)
+player.addRelated(guildId);
+player.addRelated(guildId, specificTrack, { requestedBy: userId });
+
+// Remove by index — 0 clears current, >0 upcoming, <0 history
+player.remove(guildId, 1);
+player.remove(guildId, [0, 2]);
+
+// Clear history and/or upcoming tracks
+player.clearQueue(guildId);
+player.clearQueue(guildId, "upcoming");
+player.clearQueue(guildId, "history");
+
+// Jump to a queue index — starts playback immediately
+player.jump(guildId, 2); // upcoming index 2
+player.jump(guildId, 0); // restart current
+player.jump(guildId, -1); // most recent history track
+```
+
+These are thin wrappers around the same `Queue` methods — use `player.*` when you only have a guild ID, or `queue.*` when you already hold the queue instance.
 
 ## All player events
 

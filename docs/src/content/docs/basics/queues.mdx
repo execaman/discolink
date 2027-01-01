@@ -7,18 +7,19 @@ import { Aside } from "@astrojs/starlight/components";
 
 ## The model
 
-A `Queue` is the playback state for a single guild. It maintains two arrays:
+A `Queue` is the playback state for a single guild. It maintains three track groups:
 
-- **`tracks`** — index 0 is the current track, everything after is upcoming
-- **`previousTracks`** — tracks that have already played, most recent last
+- **`history`** — tracks that have already played, most recent last (negative indices)
+- **`current`** — the track currently loaded (or about to be) at index `0`
+- **`upcoming`** — tracks queued to play next, `> 0` index
 
 ```
-←  previousTracks[-2]  ·  previousTracks[-1]  |  (current) track[0]  ·  tracks[1]  →
+←  history[-2]  ·  history[-1]  |  (current) current  ·  upcoming[0] → upcoming[1] →
 ```
 
-`next()` advances the cursor — the current track moves to `previousTracks` and the next one becomes current. `previous()` moves it back. `jump(n)` teleports to any index in either direction, including negative indices into `previousTracks`.
+`next()` advances the cursor — the current track moves to `history` and the next upcoming track becomes current. `previous()` moves it back. `jump(n)` teleports to any index: `0` is current, `> 0` is upcoming (1-based), `< 0` is history.
 
-`next()` returns the next `Track`, or `null` if there is no track ahead. When there's nothing ahead it does **not** stop playback or move the current track to `previousTracks` — it simply returns `null`.
+`next()` returns the next `Track`, or `null` if there is no track ahead. When there's nothing ahead it does **not** stop playback or move the current track to `history` — it simply returns `null`.
 
 Each `Queue` holds references to its `VoiceState` and `Node`:
 
@@ -44,13 +45,13 @@ const queue = await player.queues.create({
   guildId,
   voiceId: voiceChannelId,
   node: "us-east", // optional: pin to a node
-  context: { textChannelId }, // optional: attach your own data
+  context: { textChannelId }, // optional: attach your own data — applied on creation only
   volume: 80, // optional: initial volume (0–1000)
   filters: { timescale: { speed: 1.2 } }, // optional: initial filters
 });
 ```
 
-If a queue already exists for the guild, `create()` returns it immediately without creating a duplicate.
+If a queue already exists for the guild, `create()` returns it immediately without creating a duplicate. Queue context is **only applied at creation** — `player.play()` never mutates an existing queue's context.
 
 ## Searching
 
@@ -107,24 +108,34 @@ queue.add(tracks, { requestedBy: userId, requestedAt: Date.now() });
 
 `add()` returns the queue itself, so it's chainable.
 
+High-level equivalents on `Player` (require `guildId`):
+
+```ts
+player.add(guildId, track);
+player.add(guildId, [track1, track2], { requestedBy: userId });
+player.addRelated(guildId); // uses current or previous track as reference
+player.addRelated(guildId, specificTrack);
+```
+
+`addRelated()` seeds autoplay manually — it resolves related tracks from the reference track and appends them to upcoming.
+
 ## Queue properties
 
 ```ts
-queue.track; // current Track | null
-queue.previousTrack; // most recent previous Track | null
-queue.tracks; // Track[] — index 0 is current, rest are upcoming
-queue.previousTracks; // Track[] — most recent last
+queue.current; // current Track | null
+queue.history; // Track[] — most recent last
+queue.upcoming; // Track[] — next tracks to play
 
-queue.length; // number of current + upcoming tracks
-queue.totalLength; // all tracks including previous
+queue.length; // number of upcoming tracks
+queue.totalLength; // history + upcoming + current
 
 queue.playing; // true when unpaused AND Lavalink has a track loaded
 queue.paused; // true when the Lavalink player is paused
 queue.stopped; // true when queue has a current track but Lavalink doesn't (resume() will start it)
-queue.finished; // true when tracks[] is empty (no current or next)
-queue.empty; // true when both tracks[] and previousTracks[] are empty
-queue.hasNext; // true when tracks.length > 1
-queue.hasPrevious; // true when previousTracks.length > 0
+queue.finished; // true when there's no current or upcoming track
+queue.empty; // true when history, current, and upcoming are all empty
+queue.hasNext; // true when there is an upcoming track
+queue.hasPrevious; // true when there is a history track
 queue.destroying; // true while destroy() is in progress
 queue.destroyed; // true when this instance is no longer in QueueManager
 queue.unusable; // true if destroyed or destroying
@@ -133,17 +144,89 @@ queue.volume; // current volume (0–1000)
 queue.repeatMode; // 'none' | 'track' | 'queue'
 queue.autoplay; // boolean
 
-queue.duration; // total ms of current + upcoming tracks (live tracks excluded)
-queue.formattedDuration; // e.g. "1:23:45"
-queue.currentTime; // estimated playback position in ms, interpolated between ticks
-queue.formattedCurrentTime; // e.g. "2:34"
+queue.duration; // ms of current track (Infinity for live)
+queue.formattedDuration; // e.g. "3:45" or "Live"
+queue.position; // estimated playback position in ms
+queue.formattedPosition; // e.g. "2:34"
 ```
 
 The distinction between `stopped`, `paused`, and `finished` matters:
 
 - `paused` — Lavalink has the track loaded but is not advancing. `resume()` unpauses.
-- `stopped` — the queue has a track at index 0 but Lavalink has no track. `resume()` calls `jump(0)` to reload it.
-- `finished` — `tracks[]` is empty. There is no current track to resume.
+- `stopped` — the queue has a current track but Lavalink has no track. `resume()` loads it again via `play(0)`.
+- `finished` — no current and no upcoming track. There is nothing to resume.
+
+## Playing a specific track
+
+`queue.play()` loads a specific track immediately — this is where Lavalink's load controls live:
+
+```ts
+// Play the current track (index 0)
+await queue.play(0);
+
+// Play the second upcoming track
+await queue.play(2);
+
+// Play the most recent history track
+await queue.play(-1);
+
+// Play an explicit Track object
+await queue.play(specificTrack);
+```
+
+Options — all optional, all forwarded to Lavalink:
+
+| Option      | Type             | Description                                                  |
+| ----------- | ---------------- | ------------------------------------------------------------ |
+| `startTime` | `number`         | Start position in ms (maps to Lavalink `position`)           |
+| `endTime`   | `number \| null` | End time in ms; `null` clears a previously set end time      |
+| `noReplace` | `boolean`        | If `true` and a track is already loaded, do nothing (`null`) |
+| `userData`  | `object`         | Shallow-merged into the selected track's `userData`          |
+
+```ts
+await queue.play(2, { startTime: 30_000, endTime: 180_000, noReplace: false });
+await queue.play(specificTrack, { noReplace: true, userData: { requestedBy: userId } });
+```
+
+`noReplace: true` returns `null` and does not mutate the queue when a track is already loaded — it never desyncs local state.
+
+High-level equivalents on `Player` (index only, no load options):
+
+```ts
+player.jump(guildId, 2); // play upcoming index 2
+player.jump(guildId, 0); // restart current
+player.jump(guildId, -1); // most recent history track
+```
+
+## Removing and clearing
+
+`queue.remove()` takes a single index or an array of indices. Index `0` clears the current track to `null` — it does **not** auto-shift or promote the next track. Upcoming indices are adjusted for prior deletions in array form:
+
+```ts
+queue.remove(0); // clear current track (no promotion)
+queue.remove(1); // remove first upcoming track
+queue.remove(-1); // remove most recent history track
+queue.remove([0, 2]); // remove current + third upcoming (adjusted)
+```
+
+Returns the removed `Track | undefined` (single) or `Track[]` (array).
+
+`queue.clear()` removes tracks from a group:
+
+```ts
+queue.clear(); // clear history + upcoming, and current when stopped
+queue.clear("history"); // clear played tracks only
+queue.clear("upcoming"); // clear queued tracks only
+```
+
+High-level equivalents on `Player` (require `guildId`):
+
+```ts
+player.remove(guildId, 1);
+player.remove(guildId, [0, 2]);
+player.clearQueue(guildId);
+player.clearQueue(guildId, "upcoming");
+```
 
 ## Track properties
 
